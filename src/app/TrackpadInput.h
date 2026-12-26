@@ -23,6 +23,9 @@ class TrackpadInput {
 public:
     // Which physical pad to read. Set once when the slot is created.
     void SetPad(bool isLeftPad) { m_isLeftPad = isLeftPad; }
+    // The Steam Deck reports its pads at different offsets and touch bits than
+    // the 2026 controller; set once when the slot is a Deck.
+    void SetDeck(bool deck) { m_deck = deck; }
     void SetMode(TrackpadMode mode);
     void SetScrollDirection(ScrollDirection dir) { m_scrollDir = dir; }
     // Percent of the built-in scale, for both scroll and pointer movement — see
@@ -67,6 +70,7 @@ private:
     void NoteJump(const uint8_t* buf, size_t n, int dx, int dy);
 
     bool            m_isLeftPad = false;
+    bool            m_deck      = false;
     TrackpadMode    m_mode      = TrackpadMode::None;
     ScrollDirection m_scrollDir = ScrollDirection::Natural;
     uint32_t        m_scrollSpeed = kScrollSpeedDefault;

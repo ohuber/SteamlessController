@@ -345,6 +345,138 @@ static void TranslateLegacyDS4(const uint8_t* buf, size_t n,
 }
 
 // ---------------------------------------------------------------------------
+// Report translation — Steam Deck built-in controller → XUSB_REPORT
+//
+// The Deck reuses the 2015 button bytes (offsets 8/9/10) but reports message
+// type 0x09 and puts its axes elsewhere: 16-bit triggers at 44/46, two 16-bit
+// sticks at 48..55, and the two trackpads at 16..23 gated by the touch bits.
+// It has a d-pad, four back buttons (L4/L5/R4/R5) and two stick clicks, so it
+// maps across to X360 almost one-to-one. Pad presses follow the pads' click
+// bindings (the right one defaults to a left mouse click) — the key/mouse side
+// of those bindings is dispatched from the read loop like the other paths.
+// ---------------------------------------------------------------------------
+
+static XUSB_REPORT TranslateDeckX360(const uint8_t* buf, size_t n,
+                                     const ControllerProfile& profile) {
+    XUSB_REPORT r{};
+    if (n < 56) return r;
+
+    const uint8_t b8  = buf[8];
+    const uint8_t b9  = buf[9];
+    const uint8_t b10 = buf[10];
+    const uint8_t b13 = n > 13 ? buf[13] : 0;
+
+    if (b8 & SteamController::L_A) ApplyBackActionX360(profile.buttons.a, r);
+    if (b8 & SteamController::L_B) ApplyBackActionX360(profile.buttons.b, r);
+    if (b8 & SteamController::L_X) ApplyBackActionX360(profile.buttons.x, r);
+    if (b8 & SteamController::L_Y) ApplyBackActionX360(profile.buttons.y, r);
+    if (b8 & SteamController::L_LB) ApplyBackActionX360(profile.buttons.lb, r);
+    if (b8 & SteamController::L_RB) ApplyBackActionX360(profile.buttons.rb, r);
+    if (b9 & SteamController::L_MENU)  ApplyBackActionX360(profile.buttons.menu, r);
+    if (b9 & SteamController::L_VIEW)  ApplyBackActionX360(profile.buttons.view, r);
+    if (b9 & SteamController::L_STEAM) ApplyBackActionX360(profile.buttons.guide, r);
+
+    if (b9 & SteamController::L_DPAD_UP)  ApplyBackActionX360(profile.buttons.dup, r);
+    if (b9 & SteamController::L_DPAD_DN)  ApplyBackActionX360(profile.buttons.ddn, r);
+    if (b9 & SteamController::L_DPAD_LT)  ApplyBackActionX360(profile.buttons.dlt, r);
+    if (b9 & SteamController::L_DPAD_RT)  ApplyBackActionX360(profile.buttons.drt, r);
+
+    // Stick clicks: L3 = buf[10] bit 6, R3 = buf[11] bit 2.
+    if (b10 & SteamController::DECK_STICK_L_CLICK)
+        ApplyBackActionX360(profile.buttons.l3, r);
+    if (n > 11 && (buf[11] & SteamController::DECK_STICK_R_CLICK))
+        ApplyBackActionX360(profile.buttons.r3, r);
+
+    // Four back buttons: L5 = buf[9] bit 7, R5 = buf[10] bit 0, L4/R4 = buf[13].
+    if (b9 & SteamController::DECK_GRIP_L5)  ApplyBackActionX360(profile.back.l5, r);
+    if (b10 & SteamController::DECK_GRIP_R5) ApplyBackActionX360(profile.back.r5, r);
+    if (b13 & SteamController::DECK_GRIP_L4) ApplyBackActionX360(profile.back.l4, r);
+    if (b13 & SteamController::DECK_GRIP_R4) ApplyBackActionX360(profile.back.r4, r);
+
+    // Trackpad presses follow the pads' click bindings.
+    if (b10 & SteamController::DECK_PAD_L_CLICK) ApplyBackActionX360(profile.leftPad.EffectiveClick(), r);
+    if (b10 & SteamController::DECK_PAD_R_CLICK) ApplyBackActionX360(profile.rightPad.EffectiveClick(), r);
+
+    // 16-bit analog triggers, scaled into X360's 0..255.
+    uint16_t lt = 0, rt = 0;
+    memcpy(&lt, buf + SteamController::DECK_OFF_TRIG_L, 2);
+    memcpy(&rt, buf + SteamController::DECK_OFF_TRIG_R, 2);
+    r.bLeftTrigger  = static_cast<uint8_t>(lt >> 8);
+    r.bRightTrigger = static_cast<uint8_t>(rt >> 8);
+
+    const StickPos ls = ReadStick(buf + SteamController::DECK_OFF_LSTICK_X, profile.leftStick);
+    const StickPos rs = ReadStick(buf + SteamController::DECK_OFF_RSTICK_X, profile.rightStick);
+    r.sThumbLX = ls.x;
+    r.sThumbLY = ls.y;
+    r.sThumbRX = rs.x;
+    r.sThumbRY = rs.y;
+
+    return r;
+}
+
+// The Deck report, into a DS4 report. Mirrors TranslateLegacyDS4 but with the
+// Deck's axis layout and the Deck's own trackpad/back-button bits.
+static void TranslateDeckDS4(const uint8_t* buf, size_t n,
+                             const ControllerProfile& profile, DS4_REPORT_EX& ex) {
+    auto& r = ex.Report;
+    if (n < 56) return;
+
+    const uint8_t b8  = buf[8];
+    const uint8_t b9  = buf[9];
+    const uint8_t b10 = buf[10];
+    const uint8_t b13 = n > 13 ? buf[13] : 0;
+
+    if (b8 & SteamController::L_A) ApplyBackActionDS4(profile.buttons.a, ex);
+    if (b8 & SteamController::L_B) ApplyBackActionDS4(profile.buttons.b, ex);
+    if (b8 & SteamController::L_X) ApplyBackActionDS4(profile.buttons.x, ex);
+    if (b8 & SteamController::L_Y) ApplyBackActionDS4(profile.buttons.y, ex);
+    if (b8 & SteamController::L_LB) ApplyBackActionDS4(profile.buttons.lb, ex);
+    if (b8 & SteamController::L_RB) ApplyBackActionDS4(profile.buttons.rb, ex);
+    if (b9 & SteamController::L_MENU)  ApplyBackActionDS4(profile.buttons.menu, ex);
+    if (b9 & SteamController::L_VIEW)  ApplyBackActionDS4(profile.buttons.view, ex);
+    if (b9 & SteamController::L_STEAM) ApplyBackActionDS4(profile.buttons.guide, ex);
+
+    uint16_t lt = 0, rt = 0;
+    memcpy(&lt, buf + SteamController::DECK_OFF_TRIG_L, 2);
+    memcpy(&rt, buf + SteamController::DECK_OFF_TRIG_R, 2);
+    r.bTriggerL = static_cast<uint8_t>(lt >> 8);
+    r.bTriggerR = static_cast<uint8_t>(rt >> 8);
+    if (r.bTriggerL > 0) r.wButtons |= DS4_BUTTON_TRIGGER_LEFT;
+    if (r.bTriggerR > 0) r.wButtons |= DS4_BUTTON_TRIGGER_RIGHT;
+
+    const StickPos ls = ReadStick(buf + SteamController::DECK_OFF_LSTICK_X, profile.leftStick);
+    const StickPos rs = ReadStick(buf + SteamController::DECK_OFF_RSTICK_X, profile.rightStick);
+    r.bThumbLX = s16ToU8(ls.x);
+    r.bThumbLY = s16ToU8(NegI16(ls.y));
+    r.bThumbRX = s16ToU8(rs.x);
+    r.bThumbRY = s16ToU8(NegI16(rs.y));
+
+    bool dUp = (b9 & SteamController::L_DPAD_UP) != 0;
+    bool dDn = (b9 & SteamController::L_DPAD_DN) != 0;
+    bool dLt = (b9 & SteamController::L_DPAD_LT) != 0;
+    bool dRt = (b9 & SteamController::L_DPAD_RT) != 0;
+    if (b10 & SteamController::DECK_STICK_L_CLICK) ApplyBackActionDS4(profile.buttons.l3, ex);
+    if (n > 11 && (buf[11] & SteamController::DECK_STICK_R_CLICK)) ApplyBackActionDS4(profile.buttons.r3, ex);
+    if (b9 & SteamController::DECK_GRIP_L5)  ApplyBackActionDS4(profile.back.l5, ex);
+    if (b10 & SteamController::DECK_GRIP_R5) ApplyBackActionDS4(profile.back.r5, ex);
+    if (b13 & SteamController::DECK_GRIP_L4) ApplyBackActionDS4(profile.back.l4, ex);
+    if (b13 & SteamController::DECK_GRIP_R4) ApplyBackActionDS4(profile.back.r4, ex);
+    if (b10 & SteamController::DECK_PAD_L_CLICK) ApplyBackActionDS4(profile.leftPad.EffectiveClick(), ex);
+    if (b10 & SteamController::DECK_PAD_R_CLICK) ApplyBackActionDS4(profile.rightPad.EffectiveClick(), ex);
+
+    DS4_DPAD_DIRECTIONS hat = DS4_BUTTON_DPAD_NONE;
+    if      (dUp && dRt) hat = DS4_BUTTON_DPAD_NORTHEAST;
+    else if (dUp && dLt) hat = DS4_BUTTON_DPAD_NORTHWEST;
+    else if (dDn && dRt) hat = DS4_BUTTON_DPAD_SOUTHEAST;
+    else if (dDn && dLt) hat = DS4_BUTTON_DPAD_SOUTHWEST;
+    else if (dUp)        hat = DS4_BUTTON_DPAD_NORTH;
+    else if (dRt)        hat = DS4_BUTTON_DPAD_EAST;
+    else if (dDn)        hat = DS4_BUTTON_DPAD_SOUTH;
+    else if (dLt)        hat = DS4_BUTTON_DPAD_WEST;
+    SetDs4DPad(r.wButtons, hat);
+}
+
+// ---------------------------------------------------------------------------
 // VirtualController
 // ---------------------------------------------------------------------------
 
@@ -534,6 +666,19 @@ void VirtualController::Update(const uint8_t* buf, size_t n,
 
         DS4_REPORT_EX ex{};
         auto& r = ex.Report;
+
+        if (m_deck) {
+            TranslateDeckDS4(buf, n, profile, ex);
+            r.bBatteryLvl        = m_ds4BatteryLevel;
+            r.bBatteryLvlSpecial = m_ds4BatterySpecial;
+            r.wTimestamp         = ++m_ds4Timestamp;
+
+            vigem_target_ds4_update_ex(
+                static_cast<PVIGEM_CLIENT>(m_client),
+                static_cast<PVIGEM_TARGET>(m_target),
+                ex);
+            return;
+        }
 
         if (m_legacy) {
             TranslateLegacyDS4(buf, n, profile, ex);
@@ -752,6 +897,14 @@ void VirtualController::Update(const uint8_t* buf, size_t n,
             printf("[ViGEm] ds4_update_ex failed: 0x%08X (bus driver may need update)\n", exErr);
     } else {
         XUSB_REPORT report;
+        if (m_deck) {
+            report = TranslateDeckX360(buf, n, profile);
+            vigem_target_x360_update(static_cast<PVIGEM_CLIENT>(m_client),
+                                     static_cast<PVIGEM_TARGET>(m_target),
+                                     report);
+            return;
+        }
+
         if (m_legacy) {
             report = TranslateLegacyX360(buf, n, profile);
             // The two grip levers carry the back-button bindings (L4/R4).

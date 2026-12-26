@@ -98,6 +98,10 @@ std::vector<std::wstring> SteamController::EnumerateAll() {
         for (auto const& path : HidDevice::Enumerate(
                  VALVE_VID, pid, VENDOR_USAGE_PAGE, CONTROLLER_USAGE))
             result.push_back(path);
+    // The Steam Deck's built-in controller — same usage page and usage.
+    for (auto const& path : HidDevice::Enumerate(
+             VALVE_VID, SCDECK_PID, VENDOR_USAGE_PAGE, CONTROLLER_USAGE))
+        result.push_back(path);
     return result;
 }
 
@@ -127,7 +131,8 @@ SteamController::Transport SteamController::TransportFromPath(const std::wstring
         return Transport::Dongle;
     if (p.find(L"pid_1302") != std::wstring::npos ||
         p.find(L"pid_1303") != std::wstring::npos ||
-        p.find(L"pid_1102") != std::wstring::npos)
+        p.find(L"pid_1102") != std::wstring::npos ||
+        p.find(L"pid_1209") != std::wstring::npos)
         return Transport::Wired;
     return Transport::Unknown;
 }
@@ -137,6 +142,8 @@ SteamController::Generation SteamController::GenerationFromPid(uint16_t pid) {
     case SC2015_PID:
     case SC2015_DONGLE_PID:
         return Generation::Legacy2015;
+    case SCDECK_PID:
+        return Generation::Deck;
     case SC2026_PID:
     case SC2026_BT_PID:
     case SC2026_DONGLE_PID:
@@ -153,6 +160,8 @@ SteamController::Generation SteamController::GenerationFromPath(const std::wstri
     if (p.find(L"pid_1102") != std::wstring::npos ||
         p.find(L"pid_1142") != std::wstring::npos)
         return Generation::Legacy2015;
+    if (p.find(L"pid_1209") != std::wstring::npos)
+        return Generation::Deck;
     if (p.find(L"pid_1302") != std::wstring::npos ||
         p.find(L"pid_1303") != std::wstring::npos ||
         p.find(L"pid_1304") != std::wstring::npos ||
@@ -174,6 +183,7 @@ const char* SteamController::GenerationName(Generation g) {
     switch (g) {
         case Generation::Legacy2015: return "2015";
         case Generation::Ibex2026:   return "2026";
+        case Generation::Deck:       return "Deck";
         default:                     return "unknown";
     }
 }
@@ -289,6 +299,16 @@ bool SteamController::DisableLizardMode() {
     std::lock_guard<std::mutex> lock(m_writeMutex);
     uint8_t buf[64];
 
+    if (IsDeck()) {
+        // The Steam Deck's real gamepad is a separate interface from its
+        // emulated mouse/keyboard, so its reports flow regardless of lizard
+        // mode. There is nothing to disable; just start the (no-op) rumble
+        // loop so the rest of the pipeline behaves the same.
+        if (!m_running.exchange(true))
+            m_rumbleThread = std::thread(&SteamController::RumbleLoop, this);
+        return true;
+    }
+
     if (IsLegacy2015()) {
         // 2015 controller: clear the digital mappings (kills the
         // keyboard/mouse emulation) and set both trackpads to NONE so the
@@ -353,6 +373,11 @@ bool SteamController::SendKeepalive(DWORD* error) {
     std::lock_guard<std::mutex> lock(m_writeMutex);
     if (error) *error = ERROR_SUCCESS;
 
+    if (IsDeck()) {
+        // The Deck needs no lizard keepalive — see DisableLizardMode.
+        return true;
+    }
+
     if (IsLegacy2015()) {
         // The 2015 firmware holds lizard-off until restored; there is no
         // autonomous revert, so the keepalive is just the same clear-mappings
@@ -390,6 +415,11 @@ bool SteamController::PowerOff() {
 
     uint8_t buf[64];
     std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (IsDeck()) {
+        // A Deck cannot be powered off by its own controller report; accept
+        // the request as a no-op so the power-off flow completes cleanly.
+        return true;
+    }
     if (IsLegacy2015()) {
         // The 2015 firmware takes the turn-off command with no payload.
         BuildLegacyCmd(buf, CMD_TURN_OFF_CONTROLLER);
@@ -404,6 +434,10 @@ bool SteamController::PowerOff() {
 void SteamController::EmergencyLizardRestore() noexcept {
     if (!m_device.IsOpen()) return;
     uint8_t buf[64];
+    if (IsDeck()) {
+        // The Deck has no lizard mode to restore.
+        return;
+    }
     if (IsLegacy2015()) {
         BuildLegacyCmd(buf, CMD_SET_DEFAULT_MAPPINGS);
         m_device.SendFeatureReport(buf, sizeof(buf));
@@ -431,6 +465,11 @@ bool SteamController::EnableLizardMode() {
     // which is why the system took seconds to pick the controller back up.
     uint8_t buf[64];
     std::lock_guard<std::mutex> lock(m_writeMutex);
+
+    if (IsDeck()) {
+        // The Deck has no lizard mode to restore; there is nothing to do.
+        return true;
+    }
 
     if (IsLegacy2015()) {
         BuildLegacyCmd(buf, CMD_SET_DEFAULT_MAPPINGS);
@@ -461,6 +500,11 @@ size_t SteamController::ReadReport(uint8_t* buffer, size_t size, uint32_t timeou
 // ---------------------------------------------------------------------------
 
 bool SteamController::SetImuEnabled(bool enabled) {
+    if (IsDeck()) {
+        // The Deck exposes its IMU through the sensors report and needs no
+        // mode setting to produce raw gyro/accel; treat as a no-op success.
+        return true;
+    }
     if (IsLegacy2015()) {
         // The 2015 controller's IMU defaults off; only the DS4 gyro path asks
         // for it. Its mode is a bitmask (raw accel | raw gyro) in the same
@@ -656,8 +700,9 @@ bool SteamController::SendRumbleOutput(uint16_t leftSpeed, uint16_t rightSpeed) 
     // The 2015 controller's haptics use a different command channel than the
     // 2026 model. ViGEm rumble is still delivered there, but through the legacy
     // haptic feature-report, which is not wired up yet — reported true so a
-    // missing implementation does not read as a device fault in the log.
-    if (IsLegacy2015()) return true;
+    // missing implementation does not read as a device fault in the log. The
+    // Steam Deck's haptics are likewise left unmapped for now.
+    if (IsLegacy2015() || IsDeck()) return true;
 
     uint8_t buf[10] = {};
     buf[0] = OUT_HAPTIC_RUMBLE;
@@ -675,7 +720,7 @@ bool SteamController::SendRumbleOutput(uint16_t leftSpeed, uint16_t rightSpeed) 
 bool SteamController::SendTrackpadPulseOutput(uint8_t side, uint16_t onUs, uint16_t offUs,
                                                uint16_t repeatCount, int16_t gainDb) {
     if (!m_device.IsOpen()) return false;
-    if (IsLegacy2015()) return true;
+    if (IsLegacy2015() || IsDeck()) return true;
 
     uint8_t buf[10] = {};
     buf[0] = OUT_HAPTIC_PULSE;
@@ -691,7 +736,7 @@ bool SteamController::SendTrackpadPulseOutput(uint8_t side, uint16_t onUs, uint1
 
 bool SteamController::SendTrackpadCommandOutput(uint8_t side, uint8_t command, int8_t gainDb) {
     if (!m_device.IsOpen()) return false;
-    if (IsLegacy2015()) return true;
+    if (IsLegacy2015() || IsDeck()) return true;
 
     uint8_t buf[4] = {};
     buf[0] = OUT_HAPTIC_COMMAND;

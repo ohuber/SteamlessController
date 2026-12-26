@@ -20,11 +20,16 @@ public:
     // (report id 0 rather than 0x01). Its layout is documented below.
     static constexpr uint16_t SC2015_PID        = 0x1102;  // wired USB
     static constexpr uint16_t SC2015_DONGLE_PID = 0x1142;  // wireless dongle
+    // The Steam Deck's built-in controller. A third device: two sticks, two
+    // trackpads, a d-pad and four back buttons. It reuses the 2015 controller's
+    // button byte layout but reports message type 0x09 with a different axis
+    // section (16-bit triggers, two 16-bit sticks). Layout documented below.
+    static constexpr uint16_t SCDECK_PID        = 0x1209;  // built-in gamepad interface
 
     // Which physical controller this handle speaks to. Chosen from the device
     // PID (and, for Bluetooth, the interface path), and parsed in two very
     // different ways from there.
-    enum class Generation { Unknown, Legacy2015, Ibex2026 };
+    enum class Generation { Unknown, Legacy2015, Ibex2026, Deck };
     static Generation   GenerationFromPath(const std::wstring& path);
     static Generation   GenerationFromPid(uint16_t pid);
 
@@ -216,6 +221,40 @@ public:
     static constexpr unsigned L_OFF_RPAD_Y = 22;  // s16 LE — right pad Y (up is negative)
 
     // ---------------------------------------------------------------------------
+    // Steam Deck built-in controller — 64-byte report, message type 0x09.
+    // The button bytes (offsets 8/9/10) reuse the 2015 layout above, so those
+    // L_* masks apply as-is. Only the parts that differ are repeated here.
+    // Layout per hid-steam's steam_do_deck_input_event / steam_deck_* mappings.
+    // ---------------------------------------------------------------------------
+
+    // Deck: message type in buf[2] that marks a gamepad state report.
+    static constexpr uint8_t DECK_STATE    = 0x09;
+    static constexpr uint8_t DECK_PAD_L_CLICK = 0x02;  // buf[10] bit 1 — left pad pressed
+    static constexpr uint8_t DECK_PAD_R_CLICK = 0x04;  // buf[10] bit 2 — right pad pressed
+    // buf[10] bit 6 = left stick click (L3), byte 11 bit 2 = right stick click (R3).
+    static constexpr uint8_t  DECK_STICK_L_CLICK = 0x40;  // buf[10]
+    static constexpr unsigned DECK_OFF_STICK_R_CLICK_BYTE = 11;  // bit 2
+    static constexpr uint8_t  DECK_STICK_R_CLICK = 0x04;
+    // Back buttons: L5 = buf[9] bit 7, R5 = buf[10] bit 0, L4/R4 = buf[13] bits 1/2.
+    static constexpr uint8_t  DECK_GRIP_L5 = 0x80;  // buf[9]
+    static constexpr uint8_t  DECK_GRIP_R5 = 0x01;  // buf[10]
+    static constexpr unsigned DECK_OFF_GRIP_BYTE = 13;  // L4 bit 1, R4 bit 2
+    static constexpr uint8_t  DECK_GRIP_L4 = 0x02;
+    static constexpr uint8_t  DECK_GRIP_R4 = 0x04;
+
+    // Deck axis/pad offsets, 1-based into the 64-byte report.
+    static constexpr unsigned DECK_OFF_TRIG_L   = 44;  // u16 LE, 0..65535
+    static constexpr unsigned DECK_OFF_TRIG_R   = 46;  // u16 LE
+    static constexpr unsigned DECK_OFF_LPAD_X   = 16;  // s16 LE (touch-gated)
+    static constexpr unsigned DECK_OFF_LPAD_Y   = 18;  // s16 LE
+    static constexpr unsigned DECK_OFF_RPAD_X   = 20;  // s16 LE
+    static constexpr unsigned DECK_OFF_RPAD_Y   = 22;  // s16 LE (up is negative)
+    static constexpr unsigned DECK_OFF_LSTICK_X = 48;  // s16 LE
+    static constexpr unsigned DECK_OFF_LSTICK_Y = 50;  // s16 LE
+    static constexpr unsigned DECK_OFF_RSTICK_X = 52;  // s16 LE
+    static constexpr unsigned DECK_OFF_RSTICK_Y = 54;  // s16 LE
+
+    // ---------------------------------------------------------------------------
 
     SteamController() = default;
     ~SteamController() { Close(); }
@@ -246,6 +285,8 @@ public:
     Generation GetGeneration() const { return m_generation; }
     // Whether this is the original 2015 controller rather than the 2026 model.
     bool IsLegacy2015() const { return m_generation == Generation::Legacy2015; }
+    // Whether this is a Steam Deck's built-in controller.
+    bool IsDeck() const { return m_generation == Generation::Deck; }
 
     // Read until a live controller-state report arrives or the timeout expires.
     // The puck exposes empty slot interfaces, and current firmware may reject

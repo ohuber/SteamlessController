@@ -320,22 +320,40 @@ void TrackpadInput::Update(const uint8_t* buf, size_t n, bool pressed) {
     const bool wantsMovement = m_mode == TrackpadMode::MousePointer
                             || m_mode == TrackpadMode::ScrollWheel;
     const bool wantsDirections = m_mode == TrackpadMode::DirectionalPad;
-    if (n < 30 || (!wantsMovement && !wantsDirections)) return;
+    if (!wantsMovement && !wantsDirections) return;
 
     const uint8_t b2 = buf[4];
     const uint8_t b3 = buf[5];
 
-    const bool touching = m_isLeftPad
-        ? (b3 & SteamController::BTN_TP_LT) != 0
-        : (b2 & SteamController::BTN_TP_RT) != 0;
+    // The Deck's pads live at 16/18 and 20/22 with touch bits in buf[10]; the
+    // 2026 controller puts them at 18/20 and 24/26 with touch bits in buf[4]/[5].
+    const bool touching = m_deck
+        ? (m_isLeftPad
+            ? (n > 10 && (buf[10] & SteamController::L_PAD_L_TOUCH) != 0)
+            : (n > 10 && (buf[10] & SteamController::L_PAD_R_TOUCH) != 0))
+        : (m_isLeftPad
+            ? (b3 & SteamController::BTN_TP_LT) != 0
+            : (b2 & SteamController::BTN_TP_RT) != 0);
 
     int16_t x = 0, y = 0;
-    if (m_isLeftPad) {
-        memcpy(&x, buf + 18, 2);
-        memcpy(&y, buf + 20, 2);
+    if (m_deck) {
+        if (n < 24) return;
+        if (m_isLeftPad) {
+            memcpy(&x, buf + 16, 2);
+            memcpy(&y, buf + 18, 2);
+        } else {
+            memcpy(&x, buf + 20, 2);
+            memcpy(&y, buf + 22, 2);
+        }
     } else {
-        memcpy(&x, buf + 24, 2);
-        memcpy(&y, buf + 26, 2);
+        if (n < 30) return;
+        if (m_isLeftPad) {
+            memcpy(&x, buf + 18, 2);
+            memcpy(&y, buf + 20, 2);
+        } else {
+            memcpy(&x, buf + 24, 2);
+            memcpy(&y, buf + 26, 2);
+        }
     }
 
     if (wantsDirections) {

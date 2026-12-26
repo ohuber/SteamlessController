@@ -685,6 +685,9 @@ void ControllerManager::LogPadSettings() {
 void ControllerManager::ApplyPadSettings(Slot& slot) {
     slot.leftPad.SetPad(true);
     slot.rightPad.SetPad(false);
+    const bool deck = slot.sc && slot.sc->IsDeck();
+    slot.leftPad.SetDeck(deck);
+    slot.rightPad.SetDeck(deck);
     slot.leftPad.SetMode(m_profile.leftPad.mode);
     slot.rightPad.SetMode(m_profile.rightPad.mode);
     slot.leftPad.SetScrollDirection(m_profile.leftPad.scrollDir);
@@ -1246,6 +1249,7 @@ std::unique_ptr<VirtualController> ControllerManager::MakeVirtualPad(Slot& slot)
             if (sc->IsOpen()) sc->SetRumble(largeMotor, smallMotor);
         });
     vc->SetLegacy(slot.sc->IsLegacy2015());
+    vc->SetDeck(slot.sc->IsDeck());
     return vc;
 }
 
@@ -1576,33 +1580,41 @@ void ControllerManager::ReadLoop(Slot* slot) {
 
         if (!SteamController::IsStateReportId(buf[0])) continue;
 
-        // The 2015 controller's report has no trackpad contact-area field and
-        // a different button/axis layout than the 2026 model. Its translation
-        // to XUSB/DS4 lives in VirtualController and is keyed off the slot's
-        // generation; here we publish the raw trigger/stick values the
-        // settings window's meters read, dispatch its two trackpad presses
-        // through the same edge path the 2026 pads use (so a press bound to a
-        // mouse button or key leaves here, while a gamepad action is applied
-        // by the virtual pad), then hand the whole report over. The grip
-        // levers are delivered through the virtual pad (see the legacy
-        // branches in VirtualController::Update), so there is no paddle edge
-        // dispatch for them in this loop.
-        if (slot->sc->IsLegacy2015()) {
-            // The 2015 triggers are 8-bit (0..255); the meters live in the
-            // 2026 range (0..0x7FFF), so scale up so a pull reads where it
-            // actually is rather than a flat line at the bottom.
-            slot->triggerRaw[0].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_L]) << 7,
-                                      std::memory_order_relaxed);
-            slot->triggerRaw[1].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_R]) << 7,
-                                      std::memory_order_relaxed);
+        // The 2015 controller and the Steam Deck's built-in controller both use
+        // a 64-byte report with no trackpad contact-area field, and a different
+        // button/axis layout than the 2026 model. Their translation to XUSB/DS4
+        // lives in VirtualController and is keyed off the slot's generation;
+        // here we publish the raw trigger values the settings window's meters
+        // read, dispatch the two trackpad presses through the same edge path
+        // the 2026 pads use (a key/mouse binding leaves here, a gamepad action
+        // is applied by the virtual pad), then hand the whole report over. Both
+        // put the pad-press bits in buf[10] bits 1/2, so that edge path is
+        // shared; only the trigger byte positions differ.
+        if (slot->sc->IsLegacy2015() || slot->sc->IsDeck()) {
+            // The meters live in the 2026 range (0..0x7FFF). The 2015 triggers
+            // are 8-bit (0..255), the Deck's are 16-bit (0..65535); scale both
+            // up so a pull reads where it actually is rather than a flat line.
+            if (slot->sc->IsDeck()) {
+                uint16_t lt = 0, rt = 0;
+                memcpy(&lt, buf + SteamController::DECK_OFF_TRIG_L, 2);
+                memcpy(&rt, buf + SteamController::DECK_OFF_TRIG_R, 2);
+                slot->triggerRaw[0].store(lt >> 1, std::memory_order_relaxed);
+                slot->triggerRaw[1].store(rt >> 1, std::memory_order_relaxed);
+            } else {
+                slot->triggerRaw[0].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_L]) << 7,
+                                          std::memory_order_relaxed);
+                slot->triggerRaw[1].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_R]) << 7,
+                                          std::memory_order_relaxed);
+            }
 
-            // Trackpad presses: a plain bit in the legacy report, edge-detected
-            // so each press is one down and each release one up. The binding is
-            // the pad's own click binding — the right pad defaults to a left
-            // mouse click. Indices 4 and 5 are the pad-click slots, the same
-            // ones the 2026 path uses, so ReleaseHeldPaddleInputs releases them
-            // too. A gamepad action falls through SendPaddleInput (returns
-            // false) and is applied by TranslateLegacy* instead.
+            // Trackpad presses: a plain bit in buf[10] (bits 1/2 on both the
+            // 2015 and the Deck), edge-detected so each press is one down and
+            // each release one up. The binding is the pad's own click binding —
+            // the right pad defaults to a left mouse click. Indices 4 and 5 are
+            // the pad-click slots, the same ones the 2026 path uses, so
+            // ReleaseHeldPaddleInputs releases them too. A gamepad action falls
+            // through SendPaddleInput (returns false) and is applied by the
+            // Translate* instead.
             const bool leftClickCur  = n > 10 && (buf[10] & SteamController::L_PAD_L_CLICK) != 0;
             const bool rightClickCur = n > 10 && (buf[10] & SteamController::L_PAD_R_CLICK) != 0;
             const BackButtonBinding leftPadClick  = m_profile.leftPad.EffectiveClick();
@@ -1625,9 +1637,21 @@ void ControllerManager::ReadLoop(Slot* slot) {
             slot->prevLegacyPadLeftClick  = leftClickCur;
             slot->prevLegacyPadRightClick = rightClickCur;
 
+            // The Deck's trackpads drive the desktop (pointer/scroll) from here,
+            // the same way the 2026 pads do. Its positional data sits at the
+            // Deck offsets that TrackpadInput reads when the slot is a Deck.
+            // The pad-press bit is passed so directional-pad mode can resolve
+            // its sectors too. The 2015 controller has no separate sticks, so
+            // its pads are the gamepad sticks and are deliberately left out.
+            if (slot->sc->IsDeck()) {
+                slot->leftPad.Update(buf, n, leftClickCur);
+                slot->rightPad.Update(buf, n, rightClickCur);
+            }
+
             if (!loggedShape) {
                 loggedShape = true;
-                EventLog::Write("REPORT: legacy 2015 state id=0x%02X len=%zu (transport=%s)",
+                EventLog::Write("REPORT: %s state id=0x%02X len=%zu (transport=%s)",
+                                slot->sc->IsDeck() ? "deck" : "legacy 2015",
                                 buf[0], n, SteamController::TransportName(slot->transport));
             }
             if (slot->vc)

@@ -44,9 +44,10 @@ public:
 
     // The virtual pad is created before a slot is confirmed live, and its
     // report translation depends on which controller generation is driving it
-    // (2026 "Ibex" 54-byte reports vs the 2015 controller's 64-byte reports).
-    // Set once from the slot right after creation.
+    // (2026 "Ibex" 54-byte reports vs the 2015 controller's and Steam Deck's
+    // 64-byte reports). Set once from the slot right after creation.
     void SetLegacy(bool legacy) { m_legacy = legacy; }
+    void SetDeck(bool deck)       { m_deck = deck; }
 
     // DS4-only: update battery level shown in the DS4 report.
     void SetBatteryState(uint8_t levelPercent, uint8_t chargeState);
@@ -58,6 +59,7 @@ private:
 
     ControllerPlatform m_platform;
     bool m_legacy = false;
+    bool m_deck  = false;
     void*  m_client       = nullptr;
     void*  m_target       = nullptr;
     RumbleCallback m_rumbleCallback;
