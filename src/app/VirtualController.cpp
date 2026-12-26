@@ -221,10 +221,17 @@ static XUSB_REPORT TranslateLegacyX360(const uint8_t* buf, size_t n,
     r.sThumbRX = rs.x;
     r.sThumbRY = rs.y;
 
+    // The analog stick click is L3 (there is no separate stick-click binding).
     if (b10 & SteamController::L_STICK_CLICK)
         ApplyBackActionX360(profile.buttons.l3, r);
+    // Pressing a trackpad follows that pad's click binding — the right pad
+    // defaults to a left mouse click — rather than a hardwired stick click.
+    // Key/mouse bindings are ignored here (ApplyBackActionX360 only maps
+    // gamepad actions) and are sent on the edge from the read loop instead.
     if (b10 & SteamController::L_PAD_R_CLICK)
-        ApplyBackActionX360(profile.buttons.r3, r);
+        ApplyBackActionX360(profile.rightPad.EffectiveClick(), r);
+    if (b10 & SteamController::L_PAD_L_CLICK)
+        ApplyBackActionX360(profile.leftPad.EffectiveClick(), r);
 
     return r;
 }
@@ -321,7 +328,9 @@ static void TranslateLegacyDS4(const uint8_t* buf, size_t n,
     bool dLt = (b9 & SteamController::L_DPAD_LT) != 0;
     bool dRt = (b9 & SteamController::L_DPAD_RT) != 0;
     if (b10 & SteamController::L_STICK_CLICK) ApplyBackActionDS4(profile.buttons.l3, ex);
-    if (b10 & SteamController::L_PAD_R_CLICK) ApplyBackActionDS4(profile.buttons.r3, ex);
+    // Pad presses follow the pads' click bindings, not a hardwired stick click.
+    if (b10 & SteamController::L_PAD_R_CLICK) ApplyBackActionDS4(profile.rightPad.EffectiveClick(), ex);
+    if (b10 & SteamController::L_PAD_L_CLICK) ApplyBackActionDS4(profile.leftPad.EffectiveClick(), ex);
 
     DS4_DPAD_DIRECTIONS hat = DS4_BUTTON_DPAD_NONE;
     if      (dUp && dRt) hat = DS4_BUTTON_DPAD_NORTHEAST;

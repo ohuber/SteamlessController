@@ -114,6 +114,13 @@ struct ControllerManager::Slot {
     uint8_t prevLeftDirs  = DirNone;
     uint8_t prevRightDirs = DirNone;
 
+    // The 2015 controller reports its two trackpad presses as plain bits
+    // (L_PAD_L_CLICK / L_PAD_R_CLICK) rather than the contact-area-derived
+    // press the 2026 model uses, so its edge state is carried here instead of
+    // in prevLeftPressed/prevRightPressed. Read thread only.
+    bool prevLegacyPadLeftClick  = false;
+    bool prevLegacyPadRightClick = false;
+
     // Tap detection, and the previous answer for the same reason as the
     // directions above.
     //
@@ -1621,9 +1628,12 @@ void ControllerManager::ReadLoop(Slot* slot) {
         // The 2015 controller's report has no trackpad contact-area field and
         // a different button/axis layout than the 2026 model. Its translation
         // to XUSB/DS4 lives in VirtualController and is keyed off the slot's
-        // generation; here we only publish the raw trigger/stick values the
-        // settings window's meters read, then hand the whole report over. The
-        // grip levers are delivered through the virtual pad (see the legacy
+        // generation; here we publish the raw trigger/stick values the
+        // settings window's meters read, dispatch its two trackpad presses
+        // through the same edge path the 2026 pads use (so a press bound to a
+        // mouse button or key leaves here, while a gamepad action is applied
+        // by the virtual pad), then hand the whole report over. The grip
+        // levers are delivered through the virtual pad (see the legacy
         // branches in VirtualController::Update), so there is no paddle edge
         // dispatch for them in this loop.
         if (slot->sc->IsLegacy2015()) {
@@ -1634,6 +1644,36 @@ void ControllerManager::ReadLoop(Slot* slot) {
                                       std::memory_order_relaxed);
             slot->triggerRaw[1].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_R]) << 7,
                                       std::memory_order_relaxed);
+
+            // Trackpad presses: a plain bit in the legacy report, edge-detected
+            // so each press is one down and each release one up. The binding is
+            // the pad's own click binding — the right pad defaults to a left
+            // mouse click. Indices 4 and 5 are the pad-click slots, the same
+            // ones the 2026 path uses, so ReleaseHeldPaddleInputs releases them
+            // too. A gamepad action falls through SendPaddleInput (returns
+            // false) and is applied by TranslateLegacy* instead.
+            const bool leftClickCur  = n > 10 && (buf[10] & SteamController::L_PAD_L_CLICK) != 0;
+            const bool rightClickCur = n > 10 && (buf[10] & SteamController::L_PAD_R_CLICK) != 0;
+            const BackButtonBinding leftPadClick  = m_profile.leftPad.EffectiveClick();
+            const BackButtonBinding rightPadClick = m_profile.rightPad.EffectiveClick();
+            const struct { bool cur, prev; const BackButtonBinding& binding; int heldIdx; }
+                padClicks[] = {
+                    { leftClickCur,  slot->prevLegacyPadLeftClick,  leftPadClick,  4 },
+                    { rightClickCur, slot->prevLegacyPadRightClick, rightPadClick, 5 },
+                };
+            for (const auto& pc : padClicks) {
+                if (pc.cur == pc.prev) continue;
+                if (pc.cur) {
+                    if (SendPaddleInput(pc.binding, true))
+                        slot->paddleHeld[pc.heldIdx] = pc.binding;
+                } else {
+                    SendPaddleInput(slot->paddleHeld[pc.heldIdx], false);
+                    slot->paddleHeld[pc.heldIdx] = BackButtonBinding{};
+                }
+            }
+            slot->prevLegacyPadLeftClick  = leftClickCur;
+            slot->prevLegacyPadRightClick = rightClickCur;
+
             if (!loggedShape) {
                 loggedShape = true;
                 EventLog::Write("REPORT: legacy 2015 state id=0x%02X len=%zu (transport=%s)",
