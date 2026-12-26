@@ -77,6 +77,63 @@ std::vector<std::wstring> HidDevice::Enumerate(uint16_t vid, uint16_t pid,
     return paths;
 }
 
+std::vector<HidDevice::Entry> HidDevice::EnumerateWithAttributes(uint16_t vid) {
+    GUID hidGuid;
+    HidD_GetHidGuid(&hidGuid);
+
+    HDEVINFO devInfo = SetupDiGetClassDevsW(&hidGuid, nullptr, nullptr,
+                                             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (devInfo == INVALID_HANDLE_VALUE)
+        return {};
+
+    std::vector<Entry> entries;
+    SP_DEVICE_INTERFACE_DATA ifaceData{};
+    ifaceData.cbSize = sizeof(ifaceData);
+
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(devInfo, nullptr, &hidGuid, i, &ifaceData); ++i) {
+        DWORD needed = 0;
+        SetupDiGetDeviceInterfaceDetailW(devInfo, &ifaceData, nullptr, 0, &needed, nullptr);
+        if (needed == 0)
+            continue;
+
+        auto detailBuf = std::make_unique<uint8_t[]>(needed);
+        auto* detail   = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(detailBuf.get());
+        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+        if (!SetupDiGetDeviceInterfaceDetailW(devInfo, &ifaceData, detail, needed, nullptr, nullptr))
+            continue;
+
+        HANDLE h = CreateFileW(detail->DevicePath, 0,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+
+        HIDD_ATTRIBUTES attrs{};
+        attrs.Size = sizeof(attrs);
+        if (HidD_GetAttributes(h, &attrs) && attrs.VendorID == vid) {
+            Entry e;
+            e.path = detail->DevicePath;
+            e.vid  = attrs.VendorID;
+            e.pid  = attrs.ProductID;
+            PHIDP_PREPARSED_DATA preparsed;
+            if (HidD_GetPreparsedData(h, &preparsed)) {
+                HIDP_CAPS caps{};
+                if (HidP_GetCaps(preparsed, &caps) == HIDP_STATUS_SUCCESS) {
+                    e.usagePage = caps.UsagePage;
+                    e.usage     = caps.Usage;
+                }
+                HidD_FreePreparsedData(preparsed);
+            }
+            entries.push_back(std::move(e));
+        }
+
+        CloseHandle(h);
+    }
+
+    SetupDiDestroyDeviceInfoList(devInfo);
+    return entries;
+}
+
 // ---------------------------------------------------------------------------
 // Move semantics
 // ---------------------------------------------------------------------------

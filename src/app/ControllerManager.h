@@ -247,6 +247,9 @@ private:
     std::vector<std::wstring>          m_dockClaimFailed;
     bool                               m_lastPadDriverMissing = false;
     std::wstring                       m_lastBusReport;
+    // One-time dump of every Valve HID interface (all PIDs/usages) so a device
+    // whose PID or usage does not match the known set still shows up in the log.
+    bool                               m_dumpedValveDevices = false;
     // The last line LogPadSettings wrote, so a setting that did not change
     // does not write one. SetProfile runs on every foreground switch.
     std::string                        m_lastPadDescription;

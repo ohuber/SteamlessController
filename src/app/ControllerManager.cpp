@@ -1006,6 +1006,25 @@ std::string ControllerManager::DescribeSlots() const {
 }
 
 void ControllerManager::SyncDevices() {
+    // One-time dump of every Valve HID interface, so a device the known PID or
+    // usage list misses still shows up in the log. It reports the PID and the
+    // usage page/usage that the enumeration filters are matched against.
+    if (!m_dumpedValveDevices) {
+        m_dumpedValveDevices = true;
+        const auto entries = HidDevice::EnumerateWithAttributes(SteamController::VALVE_VID);
+        if (entries.empty()) {
+            EventLog::Write("VALVEHID: no HID interfaces from vendor 0x%04X are exposed",
+                            SteamController::VALVE_VID);
+        } else {
+            for (const auto& e : entries)
+                EventLog::Write("VALVEHID: vid=%04X pid=%04X usage=%04X/%04X %ls",
+                                e.vid, e.pid, e.usagePage, e.usage, e.path.c_str());
+            EventLog::Write("VALVEHID: %zu interface(s) above; a controller must match pid "
+                            "0x1102/0x1142/0x1209/0x1302-0x1305 with usage 0xFF00/0x0001",
+                            entries.size());
+        }
+    }
+
     const auto enumStart = std::chrono::steady_clock::now();
     auto livePaths = SteamController::EnumerateAll();
     m_timing.enumerateMs += ElapsedMs(enumStart);

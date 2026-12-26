@@ -9,11 +9,25 @@
 
 class HidDevice {
 public:
+    // A discovered HID interface: its path plus the identifying attributes.
+    struct Entry {
+        std::wstring path;
+        uint16_t     vid        = 0;
+        uint16_t     pid        = 0;
+        uint16_t     usagePage  = 0;
+        uint16_t     usage      = 0;
+    };
+
     // Returns device paths for all HID interfaces matching vid/pid/usagePage/usage.
     // Pass usagePage=0 to return all matching interfaces; usage=0 matches any usage.
     static std::vector<std::wstring> Enumerate(uint16_t vid, uint16_t pid,
                                                 uint16_t usagePage = 0,
                                                 uint16_t usage = 0);
+    // The same set of interfaces, but with PID and usage details. Used by the
+    // diagnostic that reports what a vendor exposes when the expected PID or
+    // usage does not match — the attributes are what tell a controller apart
+    // from, say, audio or dock interfaces.
+    static std::vector<Entry> EnumerateWithAttributes(uint16_t vid);
 
     HidDevice() = default;
     ~HidDevice() { Close(); }
