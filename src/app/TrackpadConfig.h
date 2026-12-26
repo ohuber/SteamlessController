@@ -390,6 +390,10 @@ struct ControllerProfile {
     // How much of the game's rumble reaches the controller — see kRumbleDefault.
     uint32_t rumble = kRumbleDefault;
 
+    // Remapping for the ordinary buttons (face buttons, bumpers, d-pad, stick
+    // clicks, system buttons). Each defaults to its own output.
+    ButtonConfig buttons;
+
     // How each stick's deadzone is read (#131). Default — the 8% circle — is
     // what every profile written before this existed gets.
     StickSettings leftStick;
@@ -404,6 +408,7 @@ struct ControllerProfile {
             && leftPad == o.leftPad && rightPad == o.rightPad
             && leftTrigger == o.leftTrigger && rightTrigger == o.rightTrigger
             && rumble == o.rumble
+            && buttons == o.buttons
             && leftStick == o.leftStick && rightStick == o.rightStick;
     }
     bool operator!=(const ControllerProfile& o) const { return !(*this == o); }

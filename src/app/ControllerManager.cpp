@@ -1279,7 +1279,7 @@ ControllerManager::EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool 
 }
 
 std::unique_ptr<VirtualController> ControllerManager::MakeVirtualPad(Slot& slot) {
-    return std::make_unique<VirtualController>(
+    auto vc = std::make_unique<VirtualController>(
         m_profile.platform,
         [this, sc = slot.sc.get()](uint8_t largeMotor, uint8_t smallMotor) {
             const uint32_t strength = m_rumbleStrength.load(std::memory_order_relaxed);
@@ -1287,6 +1287,8 @@ std::unique_ptr<VirtualController> ControllerManager::MakeVirtualPad(Slot& slot)
             smallMotor = static_cast<uint8_t>(smallMotor * strength / 100);
             if (sc->IsOpen()) sc->SetRumble(largeMotor, smallMotor);
         });
+    vc->SetLegacy(slot.sc->IsLegacy2015());
+    return vc;
 }
 
 void ControllerManager::DropVirtualPad(Slot& slot, const char* why) {
@@ -1615,6 +1617,32 @@ void ControllerManager::ReadLoop(Slot* slot) {
         }
 
         if (!SteamController::IsStateReportId(buf[0])) continue;
+
+        // The 2015 controller's report has no trackpad contact-area field and
+        // a different button/axis layout than the 2026 model. Its translation
+        // to XUSB/DS4 lives in VirtualController and is keyed off the slot's
+        // generation; here we only publish the raw trigger/stick values the
+        // settings window's meters read, then hand the whole report over. The
+        // grip levers are delivered through the virtual pad (see the legacy
+        // branches in VirtualController::Update), so there is no paddle edge
+        // dispatch for them in this loop.
+        if (slot->sc->IsLegacy2015()) {
+            // The 2015 triggers are 8-bit (0..255); the meters live in the
+            // 2026 range (0..0x7FFF), so scale up so a pull reads where it
+            // actually is rather than a flat line at the bottom.
+            slot->triggerRaw[0].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_L]) << 7,
+                                      std::memory_order_relaxed);
+            slot->triggerRaw[1].store(static_cast<int>(buf[SteamController::L_OFF_TRIG_R]) << 7,
+                                      std::memory_order_relaxed);
+            if (!loggedShape) {
+                loggedShape = true;
+                EventLog::Write("REPORT: legacy 2015 state id=0x%02X len=%zu (transport=%s)",
+                                buf[0], n, SteamController::TransportName(slot->transport));
+            }
+            if (slot->vc)
+                slot->vc->Update(buf, n, m_profile, PadDigital{});
+            continue;
+        }
 
         // Report shape, once per read loop. The trackpad mouse needs a longer
         // report than the haptics do, so a transport that reports short loses
@@ -2115,21 +2143,12 @@ void ControllerManager::ReadLoop(Slot* slot) {
 
         // Button capture for the remap window (press-to-bind).
         // Only fires on a rising edge to avoid repeat-triggering on hold.
-        if (m_capturing.load() && hasPrev) {
-            BackButtonAction captured;
-            if (DetectCapture(buf, prevBuf, captured)) {
-                m_capturing = false;
-                std::lock_guard<std::mutex> lk(m_captureMutex);
-                if (m_captureCallback)
-                    m_captureCallback(BackButtonBinding::FromAction(captured));
-            }
-        }
-
-        // Deliberately outside the hasPrev guard above, alongside the report
-        // it is the equivalent of: the first frame of a read loop establishes
-        // a baseline rather than dispatching against a stale one, and every
-        // later frame leaves behind what the next will compare with. Skipping
-        // it on any frame would stand a direction up or down for good.
+        // Steam + Y powers the controller off, the same chord Steam reserves
+        // for it. Handled before anything else sees the frame so the game never
+        // gets the Guide press or the Y: the virtual pad is released and the
+        // frame dropped. Fires on the press of the chord, in either order, and
+        // not on a cable — the pad is powered by it and would only ignore the
+        // command, after we had frozen input for nothing.
         slot->prevLeftDirs  = resolved.leftDirs;
         slot->prevRightDirs = resolved.rightDirs;
         slot->prevLeftTap  = resolved.leftTap;

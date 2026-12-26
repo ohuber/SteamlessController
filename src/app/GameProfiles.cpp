@@ -79,6 +79,48 @@ void WritePad(HKEY key, const wchar_t* prefix, const TrackpadSettings& pad) {
     WriteDw(key, name(L"Diagonals").c_str(), static_cast<DWORD>(pad.diagonals));
 }
 
+// The ordinary buttons. Each is stored under its own name with its own
+// BackButtonAction as the default, so a profile written before these existed
+// reads back as "each button does what it always did".
+void ReadButtons(HKEY key, ButtonConfig& config) {
+    auto binding = [&](const wchar_t* name, BackButtonAction def, BackButtonBinding& out) {
+        out = BackButtonBinding::Unpack(ReadDw(key, name, Packed(def)));
+    };
+    binding(L"BtnA", BackButtonAction::A, config.a);
+    binding(L"BtnB", BackButtonAction::B, config.b);
+    binding(L"BtnX", BackButtonAction::X, config.x);
+    binding(L"BtnY", BackButtonAction::Y, config.y);
+    binding(L"BtnLB", BackButtonAction::LB, config.lb);
+    binding(L"BtnRB", BackButtonAction::RB, config.rb);
+    binding(L"BtnDUp", BackButtonAction::DPadUp, config.dup);
+    binding(L"BtnDDn", BackButtonAction::DPadDown, config.ddn);
+    binding(L"BtnDLt", BackButtonAction::DPadLeft, config.dlt);
+    binding(L"BtnDRt", BackButtonAction::DPadRight, config.drt);
+    binding(L"BtnL3", BackButtonAction::L3, config.l3);
+    binding(L"BtnR3", BackButtonAction::R3, config.r3);
+    binding(L"BtnMenu", BackButtonAction::Menu, config.menu);
+    binding(L"BtnView", BackButtonAction::View, config.view);
+    binding(L"BtnGuide", BackButtonAction::Guide, config.guide);
+}
+
+void WriteButtons(HKEY key, const ButtonConfig& buttons) {
+    WriteDw(key, L"BtnA",     buttons.a.Pack());
+    WriteDw(key, L"BtnB",     buttons.b.Pack());
+    WriteDw(key, L"BtnX",     buttons.x.Pack());
+    WriteDw(key, L"BtnY",     buttons.y.Pack());
+    WriteDw(key, L"BtnLB",    buttons.lb.Pack());
+    WriteDw(key, L"BtnRB",    buttons.rb.Pack());
+    WriteDw(key, L"BtnDUp",   buttons.dup.Pack());
+    WriteDw(key, L"BtnDDn",   buttons.ddn.Pack());
+    WriteDw(key, L"BtnDLt",   buttons.dlt.Pack());
+    WriteDw(key, L"BtnDRt",   buttons.drt.Pack());
+    WriteDw(key, L"BtnL3",    buttons.l3.Pack());
+    WriteDw(key, L"BtnR3",    buttons.r3.Pack());
+    WriteDw(key, L"BtnMenu",  buttons.menu.Pack());
+    WriteDw(key, L"BtnView",  buttons.view.Pack());
+    WriteDw(key, L"BtnGuide", buttons.guide.Pack());
+}
+
 }  // namespace
 
 namespace GameProfiles {
@@ -138,6 +180,9 @@ std::map<std::wstring, ControllerProfile> Load() {
             // Default: the 8% circle those profiles always had.
             p.leftStick  = ReadStickSettings(L"LeftStick",  readDw);
             p.rightStick = ReadStickSettings(L"RightStick", readDw);
+            // Absent before the ordinary buttons were remappable, which reads
+            // back as each button's own output — what those profiles always did.
+            ReadButtons(child, p.buttons);
             profiles[id] = p;
         }
         RegCloseKey(child);
@@ -181,6 +226,7 @@ void Save(const std::map<std::wstring, ControllerProfile>& profiles) {
             WriteDw(child, L"Rumble", p.rumble);
             WriteStickSettings(L"LeftStick",  p.leftStick,  writeDw);
             WriteStickSettings(L"RightStick", p.rightStick, writeDw);
+            WriteButtons(child, p.buttons);
             RegCloseKey(child);
         }
         ++i;

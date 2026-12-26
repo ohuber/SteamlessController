@@ -14,12 +14,26 @@ public:
     static constexpr uint16_t SC2026_BT_PID    = 0x1303;  // Bluetooth LE (HID over GATT)
     static constexpr uint16_t SC2026_DONGLE_PID = 0x1304; // wireless dongle ("Steam Controller Puck")
     static constexpr uint16_t SC2026_NEREID_PID = 0x1305; // Nereid receiver
+    // The original 2015 Steam Controller. A different device: one analog stick,
+    // two trackpads (one is the d-pad, one is a mouse/pointer pad) and two grip
+    // levers, driving a 64-byte report over a different feature-report channel
+    // (report id 0 rather than 0x01). Its layout is documented below.
+    static constexpr uint16_t SC2015_PID        = 0x1102;  // wired USB
+    static constexpr uint16_t SC2015_DONGLE_PID = 0x1142;  // wireless dongle
+
+    // Which physical controller this handle speaks to. Chosen from the device
+    // PID (and, for Bluetooth, the interface path), and parsed in two very
+    // different ways from there.
+    enum class Generation { Unknown, Legacy2015, Ibex2026 };
+    static Generation   GenerationFromPath(const std::wstring& path);
+    static Generation   GenerationFromPid(uint16_t pid);
 
     // How the controller is linked to the PC. Bluetooth is detected from the
     // device interface path (HOGP service GUID / bthenum), the other two by PID.
     enum class Transport { Unknown, Wired, Dongle, Bluetooth };
     static Transport   TransportFromPath(const std::wstring& path);
     static const char* TransportName(Transport t);
+    static const char* GenerationName(Generation g);
 
     // HID Usage Page for the vendor collection that carries all game input.
     static constexpr uint16_t VENDOR_USAGE_PAGE = 0xFF00;
@@ -72,6 +86,13 @@ public:
     static constexpr uint8_t  SETTING_LEFT_TRACKPAD_MODE  = 0x08;
     static constexpr uint8_t  SETTING_IMU_MODE            = 0x30;
     static constexpr uint8_t  TRACKPAD_NONE               = 0x00;
+
+    // 2015 (legacy) setting keys. Note the trackpad-mode keys are the reverse
+    // of Ibex's, and the legacy "trackpad off" mode value is 7 — a real
+    // firmware difference, not a typo. See hid-steam's SETTING_* enum.
+    static constexpr uint8_t  LEGACY_SETTING_LEFT_TRACKPAD_MODE  = 0x07;
+    static constexpr uint8_t  LEGACY_SETTING_RIGHT_TRACKPAD_MODE = 0x08;
+    static constexpr uint8_t  LEGACY_TRACKPAD_NONE               = 0x07;
     static constexpr uint16_t IMU_MODE_OFF                = 0x0000;
     static constexpr uint16_t IMU_MODE_RAW_ACCEL_GYRO     = 0x0018;
 
@@ -147,6 +168,54 @@ public:
     // buf[44..45]   — gyroscope Z, 16-bit LE signed
 
     // ---------------------------------------------------------------------------
+    // Original 2015 Steam Controller — 64-byte input report (report id 0x01).
+    // Layout per hid-steam (Linux). Only offsets that mean something to the
+    // virtual pad are called out; the IMU/quaternion/calibration fields are not
+    // consumed here. The old pad has one analog stick, two trackpads and two
+    // grip levers, so its button set is smaller than Ibex's.
+    // ---------------------------------------------------------------------------
+
+    // Input report ID for the legacy controller's state report.
+    static constexpr uint8_t REPORT_LEGACY = 0x01;
+
+    // legacy buf[8] — buttons byte 0
+    static constexpr uint8_t L_RT_FULL = 0x01;  // right trigger fully pressed
+    static constexpr uint8_t L_LT_FULL = 0x02;  // left trigger fully pressed
+    static constexpr uint8_t L_RB      = 0x04;  // right bumper/shoulder
+    static constexpr uint8_t L_LB      = 0x08;  // left bumper/shoulder
+    static constexpr uint8_t L_Y       = 0x10;
+    static constexpr uint8_t L_B       = 0x20;
+    static constexpr uint8_t L_X       = 0x40;
+    static constexpr uint8_t L_A       = 0x80;
+
+    // legacy buf[9] — buttons byte 1
+    static constexpr uint8_t L_DPAD_UP   = 0x01;
+    static constexpr uint8_t L_DPAD_RT   = 0x02;
+    static constexpr uint8_t L_DPAD_LT   = 0x04;
+    static constexpr uint8_t L_DPAD_DN   = 0x08;
+    static constexpr uint8_t L_VIEW      = 0x10;  // back/select
+    static constexpr uint8_t L_STEAM     = 0x20;  // guide
+    static constexpr uint8_t L_MENU      = 0x40;  // start
+    static constexpr uint8_t L_GRIP_L    = 0x80;  // left back lever
+
+    // legacy buf[10] — buttons byte 2
+    static constexpr uint8_t L_GRIP_R      = 0x01;  // right back lever
+    static constexpr uint8_t L_PAD_L_CLICK = 0x02;  // left pad (d-pad) clicked
+    static constexpr uint8_t L_PAD_R_CLICK = 0x04;  // right pad clicked
+    static constexpr uint8_t L_PAD_L_TOUCH = 0x08;  // left pad touched
+    static constexpr uint8_t L_PAD_R_TOUCH = 0x10;  // right pad touched
+    static constexpr uint8_t L_STICK_CLICK = 0x40;  // analog stick clicked (L3)
+    static constexpr uint8_t L_LPAD_AND_JOY = 0x80; // left pad and stick used together
+
+    // legacy offsets (value bytes), 1-based into a 64-byte report.
+    static constexpr unsigned L_OFF_TRIG_L = 11;  // u8, 0..255
+    static constexpr unsigned L_OFF_TRIG_R = 12;  // u8, 0..255
+    static constexpr unsigned L_OFF_PAD_X  = 16;  // s16 LE — left pad OR stick (see touch bits)
+    static constexpr unsigned L_OFF_PAD_Y  = 18;  // s16 LE
+    static constexpr unsigned L_OFF_RPAD_X = 20;  // s16 LE — right (large) pad X
+    static constexpr unsigned L_OFF_RPAD_Y = 22;  // s16 LE — right pad Y (up is negative)
+
+    // ---------------------------------------------------------------------------
 
     SteamController() = default;
     ~SteamController() { Close(); }
@@ -170,8 +239,13 @@ public:
 
     // Returns true for any report ID that carries controller state.
     static bool IsStateReportId(uint8_t id) {
-        return id == REPORT_STATE || id == REPORT_STATE_LEGACY;
+        return id == REPORT_STATE || id == REPORT_STATE_LEGACY || id == REPORT_LEGACY;
     }
+
+    // The generation this handle was opened against, chosen from the path.
+    Generation GetGeneration() const { return m_generation; }
+    // Whether this is the original 2015 controller rather than the 2026 model.
+    bool IsLegacy2015() const { return m_generation == Generation::Legacy2015; }
 
     // Read until a live controller-state report arrives or the timeout expires.
     // The puck exposes empty slot interfaces, and current firmware may reject
@@ -288,6 +362,7 @@ private:
     bool SendTrackpadCommandOutput(uint8_t side, uint8_t command, int8_t gainDb);
 
     HidDevice         m_device;
+    Generation        m_generation = Generation::Unknown;
     std::thread       m_rumbleThread;
     std::atomic<bool> m_running{false};
 

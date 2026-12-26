@@ -220,3 +220,36 @@ struct BackButtonConfig {
     // with them. Unbound by default: nothing here used to read it.
     BackButtonBinding qam = BackButtonBinding::FromAction(BackButtonAction::None);
 };
+
+// Remapping for the controller's ordinary buttons — the face buttons, bumpers,
+// d-pad, stick clicks and system buttons that were previously hardwired to
+// themselves. Each holds a BackButtonBinding that defaults to "send this
+// button's own output", and can be pointed at any other button, a key, or a
+// mouse button. The trigger full-press values ride the analog triggers' own
+// dual-stage machinery (TriggerSettings), so they are not repeated here.
+struct ButtonConfig {
+    BackButtonBinding a   = BackButtonBinding::FromAction(BackButtonAction::A);
+    BackButtonBinding b   = BackButtonBinding::FromAction(BackButtonAction::B);
+    BackButtonBinding x   = BackButtonBinding::FromAction(BackButtonAction::X);
+    BackButtonBinding y   = BackButtonBinding::FromAction(BackButtonAction::Y);
+    BackButtonBinding lb  = BackButtonBinding::FromAction(BackButtonAction::LB);
+    BackButtonBinding rb  = BackButtonBinding::FromAction(BackButtonAction::RB);
+    BackButtonBinding dup  = BackButtonBinding::FromAction(BackButtonAction::DPadUp);
+    BackButtonBinding ddn  = BackButtonBinding::FromAction(BackButtonAction::DPadDown);
+    BackButtonBinding dlt  = BackButtonBinding::FromAction(BackButtonAction::DPadLeft);
+    BackButtonBinding drt  = BackButtonBinding::FromAction(BackButtonAction::DPadRight);
+    BackButtonBinding l3   = BackButtonBinding::FromAction(BackButtonAction::L3);
+    BackButtonBinding r3   = BackButtonBinding::FromAction(BackButtonAction::R3);
+    BackButtonBinding menu = BackButtonBinding::FromAction(BackButtonAction::Menu);
+    BackButtonBinding view = BackButtonBinding::FromAction(BackButtonAction::View);
+    BackButtonBinding guide = BackButtonBinding::FromAction(BackButtonAction::Guide);
+
+    bool operator==(const ButtonConfig& o) const {
+        return a == o.a && b == o.b && x == o.x && y == o.y
+            && lb == o.lb && rb == o.rb
+            && dup == o.dup && ddn == o.ddn && dlt == o.dlt && drt == o.drt
+            && l3 == o.l3 && r3 == o.r3
+            && menu == o.menu && view == o.view && guide == o.guide;
+    }
+    bool operator!=(const ButtonConfig& o) const { return !(*this == o); }
+};

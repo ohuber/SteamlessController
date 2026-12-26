@@ -514,7 +514,7 @@ R"HTML(
   </div>
     </section>
     <section class="pane" id="pane-buttons">
-      <div class="pane-head"><h2>Buttons</h2><p>The four grips and the Quick Access (&hellip;) button between the trackpads. Click <b>Rebind</b>, then press any gamepad button, any key, or your mouse's middle or thumb buttons. Pick <b>Off</b> to stop a button doing anything at all.</p></div>
+      <div class="pane-head"><h2>Buttons</h2><p>The grips, the Quick Access (&hellip;) button, and every ordinary button on the controller. Click <b>Rebind</b>, then press any gamepad button, any key, or your mouse's middle or thumb buttons. Pick <b>Off</b> to stop a button doing anything at all.</p></div>
   <div class="group">
     <div class="group-label">LEFT GRIP</div>
     <div id="row-L4" class="row"></div>
@@ -528,6 +528,36 @@ R"HTML(
   <div class="group">
     <div class="group-label">CENTER</div>
     <div id="row-QAM" class="row"></div>
+  </div>
+  <div class="group">
+    <div class="group-label">FACE BUTTONS</div>
+    <div id="row-BtnA" class="row"></div>
+    <div id="row-BtnB" class="row"></div>
+    <div id="row-BtnX" class="row"></div>
+    <div id="row-BtnY" class="row"></div>
+  </div>
+  <div class="group">
+    <div class="group-label">BUMPERS</div>
+    <div id="row-BtnLB" class="row"></div>
+    <div id="row-BtnRB" class="row"></div>
+  </div>
+  <div class="group">
+    <div class="group-label">D-PAD</div>
+    <div id="row-BtnDUp" class="row"></div>
+    <div id="row-BtnDDn" class="row"></div>
+    <div id="row-BtnDLt" class="row"></div>
+    <div id="row-BtnDRt" class="row"></div>
+  </div>
+  <div class="group">
+    <div class="group-label">STICK CLICKS</div>
+    <div id="row-BtnL3" class="row"></div>
+    <div id="row-BtnR3" class="row"></div>
+  </div>
+  <div class="group">
+    <div class="group-label">SYSTEM</div>
+    <div id="row-BtnMenu" class="row"></div>
+    <div id="row-BtnView" class="row"></div>
+    <div id="row-BtnGuide" class="row"></div>
   </div>
     </section>
     </div>
@@ -654,11 +684,17 @@ R"HTML(
 // TrackpadConfig.h — these two are what "default" means, and a fresh install
 // and this window's reset button both have to land on the same thing.
 var DEFAULTS = {L4:'leftMouse',L5:'none',R4:'leftMouse',R5:'none',QAM:'none',LPAD:'none',RPAD:'leftMouse',
-  // Directions default to the gamepad d-pad so picking the mode does the
-  // obvious thing before anything is rebound; touch starts unbound. Keep in
-  // step with TrackpadSettings in TrackpadConfig.h.
+  // Directional pad directions default to the gamepad d-pad so picking the
+  // mode does the obvious thing before anything is rebound; touch starts
+  // unbound. Keep in step with TrackpadSettings in TrackpadConfig.h.
   LPADup:'Up',LPADdown:'Down',LPADleft:'Left',LPADright:'Right',LPADtouch:'none',
-  RPADup:'Up',RPADdown:'Down',RPADleft:'Left',RPADright:'Right',RPADtouch:'none'};
+  RPADup:'Up',RPADdown:'Down',RPADleft:'Left',RPADright:'Right',RPADtouch:'none',
+  // The ordinary buttons default to themselves so a fresh install and the
+  // reset button both land on "each button does what it always did". Keep in
+  // step with ButtonConfig in BackButtonConfig.h.
+  BtnA:'A',BtnB:'B',BtnX:'X',BtnY:'Y',BtnLB:'LB',BtnRB:'RB',
+  BtnDUp:'Up',BtnDDn:'Down',BtnDLt:'Left',BtnDRt:'Right',
+  BtnL3:'L3',BtnR3:'R3',BtnMenu:'menu',BtnView:'view',BtnGuide:'guide'};
 var DEFAULT_MODES = {LPAD:'scroll',RPAD:'pointer'};
 var DEFAULT_DIRS  = {LPAD:'natural',RPAD:'natural'};
 var DEFAULT_DIAGS = {LPAD:'eight',RPAD:'eight'};
@@ -683,7 +719,10 @@ var SPEED_STOPS = [10,15,25,35,50,75,100,150,200,300,400];
 var DEFAULT_PLATFORM = 'xbox';
 
 // ---- State ----
-var bindings = {L4:'leftMouse',L5:'none',R4:'leftMouse',R5:'none',QAM:'none',LPAD:'none',RPAD:'none'};
+var bindings = {L4:'leftMouse',L5:'none',R4:'leftMouse',R5:'none',QAM:'none',LPAD:'none',RPAD:'none',
+  BtnA:'A',BtnB:'B',BtnX:'X',BtnY:'Y',BtnLB:'LB',BtnRB:'RB',
+  BtnDUp:'Up',BtnDDn:'Down',BtnDLt:'Left',BtnDRt:'Right',
+  BtnL3:'L3',BtnR3:'R3',BtnMenu:'menu',BtnView:'view',BtnGuide:'guide'};
 // Trackpad movement modes, keyed by the same row ids their click rows use.
 var modes = {LPAD:'none',RPAD:'none'};
 // Scroll direction per pad. Only meaningful in scroll mode, but kept for
@@ -883,6 +922,21 @@ var ROWS = [
   {id:'R4',posTag:'UPPER',posLabel:'Upper grip'},
   {id:'R5',posTag:'LOWER',posLabel:'Lower grip'},
   {id:'QAM',badge:'&hellip;',posTag:'MENU',posLabel:'Quick Access (...)'},
+  {id:'BtnA',badge:'A',posTag:'FACE',posLabel:'A Button'},
+  {id:'BtnB',badge:'B',posTag:'FACE',posLabel:'B Button'},
+  {id:'BtnX',badge:'X',posTag:'FACE',posLabel:'X Button'},
+  {id:'BtnY',badge:'Y',posTag:'FACE',posLabel:'Y Button'},
+  {id:'BtnLB',badge:'LB',posTag:'BUMPER',posLabel:'Left Bumper'},
+  {id:'BtnRB',badge:'RB',posTag:'BUMPER',posLabel:'Right Bumper'},
+  {id:'BtnDUp',badge:'&uarr;',posTag:'D-PAD',posLabel:'D-Pad Up'},
+  {id:'BtnDDn',badge:'&darr;',posTag:'D-PAD',posLabel:'D-Pad Down'},
+  {id:'BtnDLt',badge:'&larr;',posTag:'D-PAD',posLabel:'D-Pad Left'},
+  {id:'BtnDRt',badge:'&rarr;',posTag:'D-PAD',posLabel:'D-Pad Right'},
+  {id:'BtnL3',badge:'L3',posTag:'STICK',posLabel:'Left Stick Click'},
+  {id:'BtnR3',badge:'R3',posTag:'STICK',posLabel:'Right Stick Click'},
+  {id:'BtnMenu',badge:'M',posTag:'SYSTEM',posLabel:'Menu'},
+  {id:'BtnView',badge:'V',posTag:'SYSTEM',posLabel:'View'},
+  {id:'BtnGuide',badge:'G',posTag:'SYSTEM',posLabel:'Guide'},
   {id:'LPAD',badge:'L',posTag:'PAD',posLabel:'Trackpad Click'},
   {id:'RPAD',badge:'R',posTag:'PAD',posLabel:'Trackpad Click'},
   {id:'LPADtouch',badge:'L',posTag:'TAP',posLabel:'Trackpad Tap'},
@@ -896,6 +950,9 @@ var ROWS = [
   {id:'RPADleft', badge:'R',posTag:'LEFT', posLabel:'Left'},
   {id:'RPADright',badge:'R',posTag:'RIGHT',posLabel:'Right'},
 ];
+// The ordinary buttons, listed once so the rail summary can count them
+// without hand-copying the ids from ROWS.
+var BUTTON_IDS = ['BtnA','BtnB','BtnX','BtnY','BtnLB','BtnRB','BtnDUp','BtnDDn','BtnDLt','BtnDRt','BtnL3','BtnR3','BtnMenu','BtnView','BtnGuide'];
 // The pads, and the dropdown id each one's Movement Mode lives in.
 var PADS = ['LPAD','RPAD'];
 // Every row a pad can have, as the suffix appended to its id. The empty one is
@@ -2265,14 +2322,15 @@ var PAD_MODE_SHORT={none:'Off',pointer:'Mouse pointer',scroll:'Scroll wheel',ds4
 var STICK_MODE_SHORT={'default':'Default',circle:'Circle',square:'Square'};
 function railSummaries(){
   var dual=TRIGGERS.filter(function(t){return tmodes[t]==='dual';});
-  var bound=['L4','L5','R4','R5','QAM'].filter(function(id){return bindings[id]&&bindings[id]!=='none';}).length;
+  var bound=['L4','L5','R4','R5','QAM'].concat(BUTTON_IDS).filter(function(id){return bindings[id]&&bindings[id]!=='none'&&bindings[id]!==DEFAULTS[id];}).length;
+  var total=5+BUTTON_IDS.length;
   var ls=sticks.LS?sticks.LS.mode:'default', rs=sticks.RS?sticks.RS.mode:'default';
   return {
     general:(platform==='ps'?'PlayStation':'Xbox')+' \u00b7 Rumble '+rumbleLabel(rumble),
     lpad:PAD_MODE_SHORT[modes.LPAD]||'',
     rpad:PAD_MODE_SHORT[modes.RPAD]||'',
     triggers:dual.length===2?'Dual Stage on both':dual.length===1?'Dual Stage on '+(dual[0]==='LT'?'L2':'R2'):'Analog',
-    buttons:bound+' of 5 bound',
+    buttons:bound+' remapped of '+total,
     sticks:ls===rs?STICK_MODE_SHORT[ls]+' deadzones'
                    :'Left '+STICK_MODE_SHORT[ls].toLowerCase()+' \u00b7 right '+STICK_MODE_SHORT[rs].toLowerCase()
   };
@@ -2285,7 +2343,7 @@ function sectionOfKey(k){
   if(k.indexOf('LPAD')===0) return 'lpad';
   if(k.indexOf('RPAD')===0) return 'rpad';
   if(/^[LR]T/.test(k)) return 'triggers';
-  if(/^[LR][45]$/.test(k)||k==='QAM') return 'buttons';
+  if(/^[LR][45]$/.test(k)||k==='QAM'||k.indexOf('Btn')===0) return 'buttons';
   if(/^[LR]S/.test(k)) return 'sticks';
   return '';
 }
@@ -3235,6 +3293,32 @@ void RemapWindow::OnWebMessage(const std::wstring& raw) {
         readStick("LS", cfg.leftStick);
         readStick("RS", cfg.rightStick);
 
+        // The ordinary buttons, one flat key each. Absent means "keep the
+        // default", which FromId would turn into None when the key is missing —
+        // so each is read with a self-mapping fallback.
+        {
+            auto readBtn = [&](const char* key, BackButtonAction self, BackButtonBinding& out) {
+                const std::string v = JsonStr(msg, key);
+                out = v.empty() ? BackButtonBinding::FromAction(self)
+                                : BackButtonBinding::FromId(v);
+            };
+            readBtn("BtnA",     BackButtonAction::A,        cfg.buttons.a);
+            readBtn("BtnB",     BackButtonAction::B,        cfg.buttons.b);
+            readBtn("BtnX",     BackButtonAction::X,        cfg.buttons.x);
+            readBtn("BtnY",     BackButtonAction::Y,        cfg.buttons.y);
+            readBtn("BtnLB",    BackButtonAction::LB,       cfg.buttons.lb);
+            readBtn("BtnRB",    BackButtonAction::RB,       cfg.buttons.rb);
+            readBtn("BtnDUp",   BackButtonAction::DPadUp,   cfg.buttons.dup);
+            readBtn("BtnDDn",   BackButtonAction::DPadDown, cfg.buttons.ddn);
+            readBtn("BtnDLt",   BackButtonAction::DPadLeft, cfg.buttons.dlt);
+            readBtn("BtnDRt",   BackButtonAction::DPadRight,cfg.buttons.drt);
+            readBtn("BtnL3",    BackButtonAction::L3,       cfg.buttons.l3);
+            readBtn("BtnR3",    BackButtonAction::R3,       cfg.buttons.r3);
+            readBtn("BtnMenu",  BackButtonAction::Menu,     cfg.buttons.menu);
+            readBtn("BtnView",  BackButtonAction::View,     cfg.buttons.view);
+            readBtn("BtnGuide", BackButtonAction::Guide,    cfg.buttons.guide);
+        }
+
         const std::string token = JsonStr(msg, "game");
         if (PickerEntry* entry = EntryForToken(token)) {
             const std::wstring gameId = entry->game.id;
@@ -3359,6 +3443,26 @@ std::wstring RemapWindow::ProfileJson(const ControllerProfile& p) {
                L"\"" + k + L"inner\":\"" + std::to_wstring(s.inner) + L"\","
                L"\"" + k + L"outer\":\"" + std::to_wstring(s.outer) + L"\"";
     };
+    // The ordinary buttons, under the short ids the page keys them by. Each
+    // default is the button's own action, so a page built before these existed
+    // still receives a value rather than nothing.
+    auto buttons = [&](const ButtonConfig& b) {
+        return L"\"BtnA\":\""   + wid(b.a)    + L"\","
+               L"\"BtnB\":\""   + wid(b.b)    + L"\","
+               L"\"BtnX\":\""   + wid(b.x)    + L"\","
+               L"\"BtnY\":\""   + wid(b.y)    + L"\","
+               L"\"BtnLB\":\""  + wid(b.lb)   + L"\","
+               L"\"BtnRB\":\""  + wid(b.rb)   + L"\","
+               L"\"BtnDUp\":\"" + wid(b.dup)  + L"\","
+               L"\"BtnDDn\":\"" + wid(b.ddn)  + L"\","
+               L"\"BtnDLt\":\"" + wid(b.dlt)  + L"\","
+               L"\"BtnDRt\":\"" + wid(b.drt)  + L"\","
+               L"\"BtnL3\":\""  + wid(b.l3)   + L"\","
+               L"\"BtnR3\":\""  + wid(b.r3)   + L"\","
+               L"\"BtnMenu\":\"" + wid(b.menu) + L"\","
+               L"\"BtnView\":\"" + wid(b.view) + L"\","
+               L"\"BtnGuide\":\"" + wid(b.guide) + L"\"";
+    };
     return L"{\"useDefault\":\""
                + std::wstring(p.useDefaultMappings ? L"1" : L"0")
                + L"\","
@@ -3376,7 +3480,8 @@ std::wstring RemapWindow::ProfileJson(const ControllerProfile& p) {
              + trigger(L"RT", p.rightTrigger) + L","
                L"\"rumble\":\"" + std::to_wstring(p.rumble) + L"\","
              + stick(L"LS", p.leftStick) + L","
-             + stick(L"RS", p.rightStick) + L"}";
+             + stick(L"RS", p.rightStick) + L","
+             + buttons(p.buttons) + L"}";
 }
 
 void RemapWindow::SendInitState() {
@@ -3413,6 +3518,13 @@ void RemapWindow::SendInitState() {
         // ready for when it is switched to Dual Stage.
         addLabel(p.leftTrigger.full);
         addLabel(p.rightTrigger.full);
+        // The remappable ordinary buttons, so a key bound to them resolves too.
+        for (const auto* b : { &p.buttons.a, &p.buttons.b, &p.buttons.x, &p.buttons.y,
+                               &p.buttons.lb, &p.buttons.rb,
+                               &p.buttons.dup, &p.buttons.ddn, &p.buttons.dlt, &p.buttons.drt,
+                               &p.buttons.l3, &p.buttons.r3,
+                               &p.buttons.menu, &p.buttons.view, &p.buttons.guide })
+            addLabel(*b);
     };
     addProfileLabels(m_config);
     for (const auto& [id, cfg] : m_gameProfiles)

@@ -59,6 +59,34 @@ static void ApplyBackActionX360(const BackButtonBinding& binding, XUSB_REPORT& r
     }
 }
 
+// The DS4 counterpart, used for the legacy controller's grip levers and the
+// 2026 controller's back buttons alike.
+static void ApplyBackActionDS4(const BackButtonBinding& binding, DS4_REPORT_EX& ex) {
+    auto& r = ex.Report;
+    switch (binding.AsAction()) {
+    case BackButtonAction::A:         r.wButtons |= DS4_BUTTON_CROSS;          break;
+    case BackButtonAction::B:         r.wButtons |= DS4_BUTTON_CIRCLE;         break;
+    case BackButtonAction::X:         r.wButtons |= DS4_BUTTON_SQUARE;         break;
+    case BackButtonAction::Y:         r.wButtons |= DS4_BUTTON_TRIANGLE;       break;
+    case BackButtonAction::LB:        r.wButtons |= DS4_BUTTON_SHOULDER_LEFT;  break;
+    case BackButtonAction::RB:        r.wButtons |= DS4_BUTTON_SHOULDER_RIGHT; break;
+    case BackButtonAction::LT:        r.bTriggerL = 255;                       break;
+    case BackButtonAction::RT:        r.bTriggerR = 255;                       break;
+    case BackButtonAction::DPadUp:    r.wButtons |= DS4_BUTTON_DPAD_NORTH;     break;
+    case BackButtonAction::DPadDown:  r.wButtons |= DS4_BUTTON_DPAD_SOUTH;     break;
+    case BackButtonAction::DPadLeft:  r.wButtons |= DS4_BUTTON_DPAD_WEST;      break;
+    case BackButtonAction::DPadRight: r.wButtons |= DS4_BUTTON_DPAD_EAST;      break;
+    case BackButtonAction::Menu:      r.wButtons |= DS4_BUTTON_OPTIONS;        break;
+    case BackButtonAction::View:      r.wButtons |= DS4_BUTTON_SHARE;          break;
+    case BackButtonAction::L3:        r.wButtons |= DS4_BUTTON_THUMB_LEFT;     break;
+    case BackButtonAction::R3:        r.wButtons |= DS4_BUTTON_THUMB_RIGHT;    break;
+    case BackButtonAction::Guide:     r.bSpecial |= DS4_SPECIAL_BUTTON_PS;     break;
+    case BackButtonAction::TouchpadClick: r.bSpecial |= DS4_SPECIAL_BUTTON_TOUCHPAD; break;
+    case BackButtonAction::None:
+    default: break;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Report translation — STATE → XUSB_REPORT
 // ---------------------------------------------------------------------------
@@ -81,26 +109,33 @@ static XUSB_REPORT TranslateX360(const uint8_t* buf, size_t n,
     const uint8_t b1 = buf[3];
     const uint8_t b2 = buf[4];
 
-    if (b0 & SteamController::BTN_A) r.wButtons |= XUSB_GAMEPAD_A;
-    if (b0 & SteamController::BTN_B) r.wButtons |= XUSB_GAMEPAD_B;
-    if (b0 & SteamController::BTN_X) r.wButtons |= XUSB_GAMEPAD_X;
-    if (b0 & SteamController::BTN_Y) r.wButtons |= XUSB_GAMEPAD_Y;
+    // Face buttons, bumpers, d-pad, stick clicks and system buttons are
+    // remappable now: each defaults to its own output, and ApplyBackActionX360
+    // does nothing for a key/mouse binding (those go out through SendInput in
+    // ControllerManager). So applying the binding instead of the hardwired bit
+    // is a drop-in: the default reproduces the old behaviour, a gamepad
+    // remap moves the output, and a key/mouse binding simply does not reach
+    // the pad.
+    if (b0 & SteamController::BTN_A) ApplyBackActionX360(profile.buttons.a, r);
+    if (b0 & SteamController::BTN_B) ApplyBackActionX360(profile.buttons.b, r);
+    if (b0 & SteamController::BTN_X) ApplyBackActionX360(profile.buttons.x, r);
+    if (b0 & SteamController::BTN_Y) ApplyBackActionX360(profile.buttons.y, r);
 
-    if (b2 & SteamController::BTN_LB) r.wButtons |= XUSB_GAMEPAD_LEFT_SHOULDER;
-    if (b1 & SteamController::BTN_RB) r.wButtons |= XUSB_GAMEPAD_RIGHT_SHOULDER;
+    if (b2 & SteamController::BTN_LB) ApplyBackActionX360(profile.buttons.lb, r);
+    if (b1 & SteamController::BTN_RB) ApplyBackActionX360(profile.buttons.rb, r);
 
-    if (b0 & SteamController::BTN_MENU) r.wButtons |= XUSB_GAMEPAD_START;
-    if (b1 & SteamController::BTN_VIEW) r.wButtons |= XUSB_GAMEPAD_BACK;
+    if (b0 & SteamController::BTN_MENU) ApplyBackActionX360(profile.buttons.menu, r);
+    if (b1 & SteamController::BTN_VIEW) ApplyBackActionX360(profile.buttons.view, r);
 
-    if (b1 & SteamController::BTN_LS) r.wButtons |= XUSB_GAMEPAD_LEFT_THUMB;
-    if (b0 & SteamController::BTN_RS) r.wButtons |= XUSB_GAMEPAD_RIGHT_THUMB;
+    if (b1 & SteamController::BTN_LS) ApplyBackActionX360(profile.buttons.l3, r);
+    if (b0 & SteamController::BTN_RS) ApplyBackActionX360(profile.buttons.r3, r);
 
-    if (b2 & SteamController::BTN_STEAM) r.wButtons |= XUSB_GAMEPAD_GUIDE;
+    if (b2 & SteamController::BTN_STEAM) ApplyBackActionX360(profile.buttons.guide, r);
 
-    if (b1 & SteamController::BTN_DPAD_UP) r.wButtons |= XUSB_GAMEPAD_DPAD_UP;
-    if (b1 & SteamController::BTN_DPAD_DN) r.wButtons |= XUSB_GAMEPAD_DPAD_DOWN;
-    if (b1 & SteamController::BTN_DPAD_LT) r.wButtons |= XUSB_GAMEPAD_DPAD_LEFT;
-    if (b1 & SteamController::BTN_DPAD_RT) r.wButtons |= XUSB_GAMEPAD_DPAD_RIGHT;
+    if (b1 & SteamController::BTN_DPAD_UP) ApplyBackActionX360(profile.buttons.dup, r);
+    if (b1 & SteamController::BTN_DPAD_DN) ApplyBackActionX360(profile.buttons.ddn, r);
+    if (b1 & SteamController::BTN_DPAD_LT) ApplyBackActionX360(profile.buttons.dlt, r);
+    if (b1 & SteamController::BTN_DPAD_RT) ApplyBackActionX360(profile.buttons.drt, r);
 
     int16_t ltRaw, rtRaw;
     memcpy(&ltRaw, buf + 6, 2);
@@ -114,6 +149,82 @@ static XUSB_REPORT TranslateX360(const uint8_t* buf, size_t n,
     r.sThumbLY = ls.y;
     r.sThumbRX = rs.x;
     r.sThumbRY = rs.y;
+
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+// Report translation — legacy 2015 STATE → XUSB_REPORT
+//
+// The 2015 controller is a different animal: one analog stick, two trackpads
+// (the left one doubles as the d-pad, the right one is a big pointer pad) and
+// two grip levers. Its 64-byte report is translated here so it presents as an
+// ordinary Xbox pad:
+//   - face buttons / bumpers map straight across
+//   - the small left pad's d-pad bits become the X360 d-pad
+//   - the analog stick is the left stick; the right (large) pad becomes the
+//     right stick so twin-stick games work out of the box (Steam's own default)
+//   - triggers are 8-bit analog at offsets 11/12
+//   - the two grip levers reach the back-button bindings (L4 / R4)
+//   - stick click = L3, right pad click = R3
+// ---------------------------------------------------------------------------
+
+static XUSB_REPORT TranslateLegacyX360(const uint8_t* buf, size_t n,
+                                       const ControllerProfile& profile) {
+    XUSB_REPORT r{};
+    if (n < 23) return r;
+
+    const uint8_t b8  = buf[8];
+    const uint8_t b9  = buf[9];
+    const uint8_t b10 = buf[10];
+
+    if (b8 & SteamController::L_A) ApplyBackActionX360(profile.buttons.a, r);
+    if (b8 & SteamController::L_B) ApplyBackActionX360(profile.buttons.b, r);
+    if (b8 & SteamController::L_X) ApplyBackActionX360(profile.buttons.x, r);
+    if (b8 & SteamController::L_Y) ApplyBackActionX360(profile.buttons.y, r);
+
+    if (b8 & SteamController::L_LB) ApplyBackActionX360(profile.buttons.lb, r);
+    if (b8 & SteamController::L_RB) ApplyBackActionX360(profile.buttons.rb, r);
+
+    if (b9 & SteamController::L_MENU)  ApplyBackActionX360(profile.buttons.menu, r);
+    if (b9 & SteamController::L_VIEW)  ApplyBackActionX360(profile.buttons.view, r);
+    if (b9 & SteamController::L_STEAM) ApplyBackActionX360(profile.buttons.guide, r);
+
+    if (b9 & SteamController::L_DPAD_UP)  ApplyBackActionX360(profile.buttons.dup, r);
+    if (b9 & SteamController::L_DPAD_DN)  ApplyBackActionX360(profile.buttons.ddn, r);
+    if (b9 & SteamController::L_DPAD_LT)  ApplyBackActionX360(profile.buttons.dlt, r);
+    if (b9 & SteamController::L_DPAD_RT)  ApplyBackActionX360(profile.buttons.drt, r);
+
+    // 8-bit analog triggers.
+    r.bLeftTrigger  = buf[SteamController::L_OFF_TRIG_L];
+    r.bRightTrigger = buf[SteamController::L_OFF_TRIG_R];
+
+    // The left pad and the analog stick share one axis pair. While the left pad
+    // is touched, the pair is the pad; otherwise it is the stick.
+    const bool lpadTouched = (b10 & SteamController::L_PAD_L_TOUCH) != 0;
+    int16_t lx = 0, ly = 0;
+    memcpy(&lx, buf + SteamController::L_OFF_PAD_X, 2);
+    memcpy(&ly, buf + SteamController::L_OFF_PAD_Y, 2);
+
+    const StickPos ls = lpadTouched
+        ? StickPos{ 0, 0 }
+        : ApplyStick(lx, ly, profile.leftStick);
+    r.sThumbLX = ls.x;
+    r.sThumbLY = ls.y;
+
+    // The right (large) pad becomes the right stick. Its Y axis is inverted
+    // relative to the X360 convention (up is negative in the report).
+    int16_t rx = 0, ry = 0;
+    memcpy(&rx, buf + SteamController::L_OFF_RPAD_X, 2);
+    memcpy(&ry, buf + SteamController::L_OFF_RPAD_Y, 2);
+    const StickPos rs = ApplyStick(rx, static_cast<int16_t>(-ry), profile.rightStick);
+    r.sThumbRX = rs.x;
+    r.sThumbRY = rs.y;
+
+    if (b10 & SteamController::L_STICK_CLICK)
+        ApplyBackActionX360(profile.buttons.l3, r);
+    if (b10 & SteamController::L_PAD_R_CLICK)
+        ApplyBackActionX360(profile.buttons.r3, r);
 
     return r;
 }
@@ -159,6 +270,69 @@ static bool ParseDs4OutputRumble(const DS4_OUTPUT_BUFFER& output,
 // DS4_SET_DPAD macro is not usable here because it expects PDS4_REPORT (the simple struct).
 static void SetDs4DPad(USHORT& wButtons, DS4_DPAD_DIRECTIONS dir) {
     wButtons = (wButtons & ~static_cast<USHORT>(0xF)) | static_cast<USHORT>(dir);
+}
+
+// The legacy report, into a DS4 report. Kept minimal: face buttons, bumpers,
+// triggers, d-pad, sticks and stick clicks. The trackpads in DS4 mode
+// are handled by the caller the same way the 2026 path handles its pads.
+static void TranslateLegacyDS4(const uint8_t* buf, size_t n,
+                               const ControllerProfile& profile, DS4_REPORT_EX& ex) {
+    auto& r = ex.Report;
+    if (n < 23) return;
+
+    const uint8_t b8  = buf[8];
+    const uint8_t b9  = buf[9];
+    const uint8_t b10 = buf[10];
+
+    if (b8 & SteamController::L_A) ApplyBackActionDS4(profile.buttons.a, ex);
+    if (b8 & SteamController::L_B) ApplyBackActionDS4(profile.buttons.b, ex);
+    if (b8 & SteamController::L_X) ApplyBackActionDS4(profile.buttons.x, ex);
+    if (b8 & SteamController::L_Y) ApplyBackActionDS4(profile.buttons.y, ex);
+    if (b8 & SteamController::L_LB) ApplyBackActionDS4(profile.buttons.lb, ex);
+    if (b8 & SteamController::L_RB) ApplyBackActionDS4(profile.buttons.rb, ex);
+    if (b9 & SteamController::L_MENU)  ApplyBackActionDS4(profile.buttons.menu, ex);
+    if (b9 & SteamController::L_VIEW)  ApplyBackActionDS4(profile.buttons.view, ex);
+    if (b9 & SteamController::L_STEAM) ApplyBackActionDS4(profile.buttons.guide, ex);
+
+    r.bTriggerL = buf[SteamController::L_OFF_TRIG_L];
+    r.bTriggerR = buf[SteamController::L_OFF_TRIG_R];
+    if (r.bTriggerL > 0) r.wButtons |= DS4_BUTTON_TRIGGER_LEFT;
+    if (r.bTriggerR > 0) r.wButtons |= DS4_BUTTON_TRIGGER_RIGHT;
+
+    const bool lpadTouched = (b10 & SteamController::L_PAD_L_TOUCH) != 0;
+    int16_t lx = 0, ly = 0;
+    memcpy(&lx, buf + SteamController::L_OFF_PAD_X, 2);
+    memcpy(&ly, buf + SteamController::L_OFF_PAD_Y, 2);
+    const StickPos ls = lpadTouched
+        ? StickPos{ 0, 0 }
+        : ApplyStick(lx, ly, profile.leftStick);
+    r.bThumbLX = s16ToU8(ls.x);
+    r.bThumbLY = s16ToU8(NegI16(ls.y));
+
+    int16_t rx = 0, ry = 0;
+    memcpy(&rx, buf + SteamController::L_OFF_RPAD_X, 2);
+    memcpy(&ry, buf + SteamController::L_OFF_RPAD_Y, 2);
+    const StickPos rs = ApplyStick(rx, static_cast<int16_t>(-ry), profile.rightStick);
+    r.bThumbRX = s16ToU8(rs.x);
+    r.bThumbRY = s16ToU8(NegI16(rs.y));
+
+    bool dUp = (b9 & SteamController::L_DPAD_UP) != 0;
+    bool dDn = (b9 & SteamController::L_DPAD_DN) != 0;
+    bool dLt = (b9 & SteamController::L_DPAD_LT) != 0;
+    bool dRt = (b9 & SteamController::L_DPAD_RT) != 0;
+    if (b10 & SteamController::L_STICK_CLICK) ApplyBackActionDS4(profile.buttons.l3, ex);
+    if (b10 & SteamController::L_PAD_R_CLICK) ApplyBackActionDS4(profile.buttons.r3, ex);
+
+    DS4_DPAD_DIRECTIONS hat = DS4_BUTTON_DPAD_NONE;
+    if      (dUp && dRt) hat = DS4_BUTTON_DPAD_NORTHEAST;
+    else if (dUp && dLt) hat = DS4_BUTTON_DPAD_NORTHWEST;
+    else if (dDn && dRt) hat = DS4_BUTTON_DPAD_SOUTHEAST;
+    else if (dDn && dLt) hat = DS4_BUTTON_DPAD_SOUTHWEST;
+    else if (dUp)        hat = DS4_BUTTON_DPAD_NORTH;
+    else if (dRt)        hat = DS4_BUTTON_DPAD_EAST;
+    else if (dDn)        hat = DS4_BUTTON_DPAD_SOUTH;
+    else if (dLt)        hat = DS4_BUTTON_DPAD_WEST;
+    SetDs4DPad(r.wButtons, hat);
 }
 
 // ---------------------------------------------------------------------------
@@ -352,6 +526,25 @@ void VirtualController::Update(const uint8_t* buf, size_t n,
         DS4_REPORT_EX ex{};
         auto& r = ex.Report;
 
+        if (m_legacy) {
+            TranslateLegacyDS4(buf, n, profile, ex);
+            // The two grip levers carry the back-button bindings (L4/R4).
+            if (n > 9 && (buf[9] & SteamController::L_GRIP_L))
+                ApplyBackActionDS4(backCfg.l4, ex);
+            if (n > 10 && (buf[10] & SteamController::L_GRIP_R))
+                ApplyBackActionDS4(backCfg.r4, ex);
+
+            r.bBatteryLvl        = m_ds4BatteryLevel;
+            r.bBatteryLvlSpecial = m_ds4BatterySpecial;
+            r.wTimestamp         = ++m_ds4Timestamp;
+
+            vigem_target_ds4_update_ex(
+                static_cast<PVIGEM_CLIENT>(m_client),
+                static_cast<PVIGEM_TARGET>(m_target),
+                ex);
+            return;
+        }
+
         if (n < 18) {
             r.bThumbLX = r.bThumbLY = r.bThumbRX = r.bThumbRY = 0x80;
             SetDs4DPad(r.wButtons, DS4_BUTTON_DPAD_NONE);
@@ -361,18 +554,21 @@ void VirtualController::Update(const uint8_t* buf, size_t n,
             const uint8_t b2 = buf[4];
             const uint8_t b3 = n > 5 ? buf[5] : 0;
 
-            if (b0 & SteamController::BTN_A) r.wButtons |= DS4_BUTTON_CROSS;
-            if (b0 & SteamController::BTN_B) r.wButtons |= DS4_BUTTON_CIRCLE;
-            if (b0 & SteamController::BTN_X) r.wButtons |= DS4_BUTTON_SQUARE;
-            if (b0 & SteamController::BTN_Y) r.wButtons |= DS4_BUTTON_TRIANGLE;
-            if (b2 & SteamController::BTN_LB) r.wButtons |= DS4_BUTTON_SHOULDER_LEFT;
-            if (b1 & SteamController::BTN_RB) r.wButtons |= DS4_BUTTON_SHOULDER_RIGHT;
-            if (b0 & SteamController::BTN_MENU) r.wButtons |= DS4_BUTTON_OPTIONS;
-            if (b1 & SteamController::BTN_VIEW) r.wButtons |= DS4_BUTTON_SHARE;
-            if (b1 & SteamController::BTN_LS) r.wButtons |= DS4_BUTTON_THUMB_LEFT;
-            if (b0 & SteamController::BTN_RS) r.wButtons |= DS4_BUTTON_THUMB_RIGHT;
-            if (b2 & SteamController::BTN_STEAM) r.bSpecial |= DS4_SPECIAL_BUTTON_PS;
+            if (b0 & SteamController::BTN_A) ApplyBackActionDS4(profile.buttons.a, ex);
+            if (b0 & SteamController::BTN_B) ApplyBackActionDS4(profile.buttons.b, ex);
+            if (b0 & SteamController::BTN_X) ApplyBackActionDS4(profile.buttons.x, ex);
+            if (b0 & SteamController::BTN_Y) ApplyBackActionDS4(profile.buttons.y, ex);
+            if (b2 & SteamController::BTN_LB) ApplyBackActionDS4(profile.buttons.lb, ex);
+            if (b1 & SteamController::BTN_RB) ApplyBackActionDS4(profile.buttons.rb, ex);
+            if (b0 & SteamController::BTN_MENU) ApplyBackActionDS4(profile.buttons.menu, ex);
+            if (b1 & SteamController::BTN_VIEW) ApplyBackActionDS4(profile.buttons.view, ex);
+            if (b1 & SteamController::BTN_LS) ApplyBackActionDS4(profile.buttons.l3, ex);
+            if (b0 & SteamController::BTN_RS) ApplyBackActionDS4(profile.buttons.r3, ex);
+            if (b2 & SteamController::BTN_STEAM) ApplyBackActionDS4(profile.buttons.guide, ex);
 
+            // The d-pad is a HAT in the DS4 report. A direction remapped to
+            // another cardinal folds into the hat below; a direction remapped
+            // to a non-d-pad action is applied directly by ApplyBackActionDS4.
             bool dUp = (b1 & SteamController::BTN_DPAD_UP) != 0;
             bool dDn = (b1 & SteamController::BTN_DPAD_DN) != 0;
             bool dLt = (b1 & SteamController::BTN_DPAD_LT) != 0;
@@ -546,7 +742,20 @@ void VirtualController::Update(const uint8_t* buf, size_t n,
         if (!VIGEM_SUCCESS(exErr))
             printf("[ViGEm] ds4_update_ex failed: 0x%08X (bus driver may need update)\n", exErr);
     } else {
-        XUSB_REPORT report = TranslateX360(buf, n, profile);
+        XUSB_REPORT report;
+        if (m_legacy) {
+            report = TranslateLegacyX360(buf, n, profile);
+            // The two grip levers carry the back-button bindings (L4/R4).
+            if (n > 9  && (buf[9]  & SteamController::L_GRIP_L)) ApplyBackActionX360(backCfg.l4, report);
+            if (n > 10 && (buf[10] & SteamController::L_GRIP_R)) ApplyBackActionX360(backCfg.r4, report);
+
+            vigem_target_x360_update(static_cast<PVIGEM_CLIENT>(m_client),
+                                     static_cast<PVIGEM_TARGET>(m_target),
+                                     report);
+            return;
+        }
+
+        report = TranslateX360(buf, n, profile);
 
         if (n > 4) {
             if (buf[4] & SteamController::BTN_L4) ApplyBackActionX360(backCfg.l4, report);

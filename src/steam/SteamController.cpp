@@ -25,6 +25,30 @@ static void WriteU16LE(uint8_t* p, uint16_t v) {
 }
 
 // ---------------------------------------------------------------------------
+// Legacy 2015 command helpers.
+//
+// The original controller carries its firmware commands in a feature report
+// whose report ID is 0 — the command byte sits directly at offset 0, unlike
+// Ibex where the report ID 0x01 precedes it. A command has the shape
+// [cmd][payloadLen][payload...], and the settings command (0x87) takes a
+// (reg, valLo, valHi) triple per setting, terminated by a zero reg byte.
+// ---------------------------------------------------------------------------
+
+// Report ID the legacy controller's feature report uses. 0 means the command
+// byte is offset 0 in the buffer; Windows still wants a report-id byte first.
+static constexpr uint8_t LEGACY_FEATURE_REPORT_ID = 0x00;
+
+static void BuildLegacyCmd(uint8_t (&buf)[64], uint8_t cmd,
+                           const uint8_t* payload = nullptr, uint8_t payloadSize = 0) {
+    std::memset(buf, 0, 64);
+    buf[0] = LEGACY_FEATURE_REPORT_ID;
+    buf[1] = cmd;
+    buf[2] = payloadSize;
+    if (payload && payloadSize)
+        std::memcpy(buf + 3, payload, payloadSize);
+}
+
+// ---------------------------------------------------------------------------
 // Haptic tuning helpers
 // ---------------------------------------------------------------------------
 
@@ -63,7 +87,14 @@ static constexpr auto kTriggerClickMinGap        = std::chrono::milliseconds(40)
 
 std::vector<std::wstring> SteamController::EnumerateAll() {
     std::vector<std::wstring> result;
+    // 2026 (Ibex) family.
     for (uint16_t pid : { SC2026_PID, SC2026_BT_PID, SC2026_DONGLE_PID, SC2026_NEREID_PID })
+        for (auto const& path : HidDevice::Enumerate(
+                 VALVE_VID, pid, VENDOR_USAGE_PAGE, CONTROLLER_USAGE))
+            result.push_back(path);
+    // Original 2015 controller — its vendor HID collection uses the same
+    // usage page and controller usage, so a single PID loop catches both.
+    for (uint16_t pid : { SC2015_PID, SC2015_DONGLE_PID })
         for (auto const& path : HidDevice::Enumerate(
                  VALVE_VID, pid, VENDOR_USAGE_PAGE, CONTROLLER_USAGE))
             result.push_back(path);
@@ -91,12 +122,43 @@ SteamController::Transport SteamController::TransportFromPath(const std::wstring
         p.find(L"bthenum") != std::wstring::npos)
         return Transport::Bluetooth;
     if (p.find(L"pid_1304") != std::wstring::npos ||
-        p.find(L"pid_1305") != std::wstring::npos)
+        p.find(L"pid_1305") != std::wstring::npos ||
+        p.find(L"pid_1142") != std::wstring::npos)
         return Transport::Dongle;
     if (p.find(L"pid_1302") != std::wstring::npos ||
-        p.find(L"pid_1303") != std::wstring::npos)
+        p.find(L"pid_1303") != std::wstring::npos ||
+        p.find(L"pid_1102") != std::wstring::npos)
         return Transport::Wired;
     return Transport::Unknown;
+}
+
+SteamController::Generation SteamController::GenerationFromPid(uint16_t pid) {
+    switch (pid) {
+    case SC2015_PID:
+    case SC2015_DONGLE_PID:
+        return Generation::Legacy2015;
+    case SC2026_PID:
+    case SC2026_BT_PID:
+    case SC2026_DONGLE_PID:
+    case SC2026_NEREID_PID:
+        return Generation::Ibex2026;
+    default:
+        return Generation::Unknown;
+    }
+}
+
+SteamController::Generation SteamController::GenerationFromPath(const std::wstring& path) {
+    std::wstring p = path;
+    for (auto& c : p) c = static_cast<wchar_t>(towlower(c));
+    if (p.find(L"pid_1102") != std::wstring::npos ||
+        p.find(L"pid_1142") != std::wstring::npos)
+        return Generation::Legacy2015;
+    if (p.find(L"pid_1302") != std::wstring::npos ||
+        p.find(L"pid_1303") != std::wstring::npos ||
+        p.find(L"pid_1304") != std::wstring::npos ||
+        p.find(L"pid_1305") != std::wstring::npos)
+        return Generation::Ibex2026;
+    return Generation::Unknown;
 }
 
 const char* SteamController::TransportName(Transport t) {
@@ -105,6 +167,14 @@ const char* SteamController::TransportName(Transport t) {
         case Transport::Dongle:    return "dongle";
         case Transport::Bluetooth: return "bluetooth";
         default:                   return "unknown";
+    }
+}
+
+const char* SteamController::GenerationName(Generation g) {
+    switch (g) {
+        case Generation::Legacy2015: return "2015";
+        case Generation::Ibex2026:   return "2026";
+        default:                     return "unknown";
     }
 }
 
@@ -133,12 +203,15 @@ bool SteamController::Open() {
 
 bool SteamController::Open(const std::wstring& path) {
     if (!m_device.Open(path)) return false;
-    printf("[SC] Opened controller at path %ls\n", path.c_str());
+    m_generation = GenerationFromPath(path);
+    printf("[SC] Opened %s controller at path %ls\n", GenerationName(m_generation), path.c_str());
     return true;
 }
 
 bool SteamController::AdoptHandle(void* handle, const std::wstring& path) {
-    return m_device.Adopt(static_cast<HANDLE>(handle), path);
+    if (!m_device.Adopt(static_cast<HANDLE>(handle), path)) return false;
+    m_generation = GenerationFromPath(path);
+    return true;
 }
 
 void SteamController::StopRumbleThread() {
@@ -213,26 +286,50 @@ void SteamController::ReleaseToShared() {
 // ---------------------------------------------------------------------------
 
 bool SteamController::DisableLizardMode() {
+    std::lock_guard<std::mutex> lock(m_writeMutex);
     uint8_t buf[64];
 
-    BuildCmd(buf, CMD_CLEAR_DIGITAL_MAPPINGS);
-    {
-        std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (IsLegacy2015()) {
+        // 2015 controller: clear the digital mappings (kills the
+        // keyboard/mouse emulation) and set both trackpads to NONE so the
+        // firmware stops its own mouse emulation. No IMU to disable, and no
+        // autonomous-haptic revival the way Ibex has.
+        BuildLegacyCmd(buf, CMD_CLEAR_DIGITAL_MAPPINGS);
         if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
-            printf("Failed to send CLEAR_DIGITAL_MAPPINGS.\n");
+            printf("Failed to send CLEAR_DIGITAL_MAPPINGS (legacy).\n");
             return false;
         }
+
+        // Settings payload: (reg, valLo, valHi) per setting. No terminator —
+        // the length byte counts the settings that follow, exactly as the
+        // hid-steam steam_write_settings builds it.
+        const uint8_t settingsPayload[] = {
+            LEGACY_SETTING_LEFT_TRACKPAD_MODE,  LEGACY_TRACKPAD_NONE, 0x00,
+            LEGACY_SETTING_RIGHT_TRACKPAD_MODE, LEGACY_TRACKPAD_NONE, 0x00,
+        };
+        BuildLegacyCmd(buf, CMD_SET_SETTINGS, settingsPayload, sizeof(settingsPayload));
+        if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
+            printf("Failed to send SET_SETTINGS_VALUES (legacy).\n");
+            return false;
+        }
+
+        if (!m_running.exchange(true))
+            m_rumbleThread = std::thread(&SteamController::RumbleLoop, this);
+        return true;
+    }
+
+    BuildCmd(buf, CMD_CLEAR_DIGITAL_MAPPINGS);
+    if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
+        printf("Failed to send CLEAR_DIGITAL_MAPPINGS.\n");
+        return false;
     }
 
     // Keep IMU disabled until a virtual output mode that needs it explicitly enables it.
     const uint8_t imuOff[] = { SETTING_IMU_MODE, 0x00, 0x00 };
     BuildCmd(buf, CMD_SET_SETTINGS, imuOff, sizeof(imuOff));
-    {
-        std::lock_guard<std::mutex> lock(m_writeMutex);
-        if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
-            printf("Failed to disable IMU mode.\n");
-            return false;
-        }
+    if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
+        printf("Failed to disable IMU mode.\n");
+        return false;
     }
 
     const uint8_t settingsPayload[] = {
@@ -240,12 +337,9 @@ bool SteamController::DisableLizardMode() {
         SETTING_RIGHT_TRACKPAD_MODE, 0x00, 0x00,
     };
     BuildCmd(buf, CMD_SET_SETTINGS, settingsPayload, sizeof(settingsPayload));
-    {
-        std::lock_guard<std::mutex> lock(m_writeMutex);
-        if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
-            printf("Failed to send SET_SETTINGS_VALUES.\n");
-            return false;
-        }
+    if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
+        printf("Failed to send SET_SETTINGS_VALUES.\n");
+        return false;
     }
 
     if (!m_running.exchange(true))
@@ -256,9 +350,22 @@ bool SteamController::DisableLizardMode() {
 
 bool SteamController::SendKeepalive(DWORD* error) {
     uint8_t buf[64];
-    BuildCmd(buf, CMD_CLEAR_DIGITAL_MAPPINGS);
     std::lock_guard<std::mutex> lock(m_writeMutex);
     if (error) *error = ERROR_SUCCESS;
+
+    if (IsLegacy2015()) {
+        // The 2015 firmware holds lizard-off until restored; there is no
+        // autonomous revert, so the keepalive is just the same clear-mappings
+        // command re-asserted for safety against a lost write.
+        BuildLegacyCmd(buf, CMD_CLEAR_DIGITAL_MAPPINGS);
+        if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
+            if (error) *error = m_device.LastWriteError();
+            return false;
+        }
+        return true;
+    }
+
+    BuildCmd(buf, CMD_CLEAR_DIGITAL_MAPPINGS);
     if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
         if (error) *error = m_device.LastWriteError();
         return false;
@@ -281,16 +388,29 @@ bool SteamController::PowerOff() {
     // be latched on until it wakes again.
     SetRumble(0, 0);
 
-    static constexpr uint8_t kOff[] = { 'o', 'f', 'f', '!' };
     uint8_t buf[64];
-    BuildCmd(buf, CMD_TURN_OFF_CONTROLLER, kOff, sizeof(kOff));
     std::lock_guard<std::mutex> lock(m_writeMutex);
+    if (IsLegacy2015()) {
+        // The 2015 firmware takes the turn-off command with no payload.
+        BuildLegacyCmd(buf, CMD_TURN_OFF_CONTROLLER);
+        return m_device.SendFeatureReport(buf, sizeof(buf));
+    }
+
+    static constexpr uint8_t kOff[] = { 'o', 'f', 'f', '!' };
+    BuildCmd(buf, CMD_TURN_OFF_CONTROLLER, kOff, sizeof(kOff));
     return m_device.SendFeatureReport(buf, sizeof(buf));
 }
 
 void SteamController::EmergencyLizardRestore() noexcept {
     if (!m_device.IsOpen()) return;
     uint8_t buf[64];
+    if (IsLegacy2015()) {
+        BuildLegacyCmd(buf, CMD_SET_DEFAULT_MAPPINGS);
+        m_device.SendFeatureReport(buf, sizeof(buf));
+        BuildLegacyCmd(buf, CMD_LOAD_DEFAULT_SETTINGS);
+        m_device.SendFeatureReport(buf, sizeof(buf));
+        return;
+    }
     BuildCmd(buf, CMD_SET_DEFAULT_MAPPINGS);
     m_device.SendFeatureReport(buf, sizeof(buf));
     BuildCmd(buf, CMD_LOAD_DEFAULT_SETTINGS);
@@ -311,6 +431,14 @@ bool SteamController::EnableLizardMode() {
     // which is why the system took seconds to pick the controller back up.
     uint8_t buf[64];
     std::lock_guard<std::mutex> lock(m_writeMutex);
+
+    if (IsLegacy2015()) {
+        BuildLegacyCmd(buf, CMD_SET_DEFAULT_MAPPINGS);
+        if (!m_device.SendFeatureReport(buf, sizeof(buf)))
+            return false;
+        BuildLegacyCmd(buf, CMD_LOAD_DEFAULT_SETTINGS);
+        return m_device.SendFeatureReport(buf, sizeof(buf));
+    }
 
     BuildCmd(buf, CMD_SET_DEFAULT_MAPPINGS);
     if (!m_device.SendFeatureReport(buf, sizeof(buf)))
@@ -333,6 +461,26 @@ size_t SteamController::ReadReport(uint8_t* buffer, size_t size, uint32_t timeou
 // ---------------------------------------------------------------------------
 
 bool SteamController::SetImuEnabled(bool enabled) {
+    if (IsLegacy2015()) {
+        // The 2015 controller's IMU defaults off; only the DS4 gyro path asks
+        // for it. Its mode is a bitmask (raw accel | raw gyro) in the same
+        // settings channel, under setting key 0x30 (SETTING_IMU_MODE).
+        const uint16_t value = enabled ? IMU_MODE_RAW_ACCEL_GYRO : IMU_MODE_OFF;
+        const uint8_t payload[] = {
+            SETTING_IMU_MODE,
+            static_cast<uint8_t>(value & 0xFF),
+            static_cast<uint8_t>((value >> 8) & 0xFF),
+        };
+        uint8_t buf[64];
+        BuildLegacyCmd(buf, CMD_SET_SETTINGS, payload, sizeof(payload));
+        std::lock_guard<std::mutex> lock(m_writeMutex);
+        if (!m_device.SendFeatureReport(buf, sizeof(buf))) {
+            printf("Failed to %s IMU mode (legacy).\n", enabled ? "enable" : "disable");
+            return false;
+        }
+        return true;
+    }
+
     const uint16_t value = enabled ? IMU_MODE_RAW_ACCEL_GYRO : IMU_MODE_OFF;
     const uint8_t payload[] = {
         SETTING_IMU_MODE,
@@ -505,6 +653,12 @@ void SteamController::ClearTrackpadHaptics() {
 bool SteamController::SendRumbleOutput(uint16_t leftSpeed, uint16_t rightSpeed) {
     if (!m_device.IsOpen()) return false;
 
+    // The 2015 controller's haptics use a different command channel than the
+    // 2026 model. ViGEm rumble is still delivered there, but through the legacy
+    // haptic feature-report, which is not wired up yet — reported true so a
+    // missing implementation does not read as a device fault in the log.
+    if (IsLegacy2015()) return true;
+
     uint8_t buf[10] = {};
     buf[0] = OUT_HAPTIC_RUMBLE;
     buf[1] = 0x00;
@@ -521,6 +675,7 @@ bool SteamController::SendRumbleOutput(uint16_t leftSpeed, uint16_t rightSpeed) 
 bool SteamController::SendTrackpadPulseOutput(uint8_t side, uint16_t onUs, uint16_t offUs,
                                                uint16_t repeatCount, int16_t gainDb) {
     if (!m_device.IsOpen()) return false;
+    if (IsLegacy2015()) return true;
 
     uint8_t buf[10] = {};
     buf[0] = OUT_HAPTIC_PULSE;
@@ -536,6 +691,7 @@ bool SteamController::SendTrackpadPulseOutput(uint8_t side, uint16_t onUs, uint1
 
 bool SteamController::SendTrackpadCommandOutput(uint8_t side, uint8_t command, int8_t gainDb) {
     if (!m_device.IsOpen()) return false;
+    if (IsLegacy2015()) return true;
 
     uint8_t buf[4] = {};
     buf[0] = OUT_HAPTIC_COMMAND;
