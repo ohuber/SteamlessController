@@ -305,55 +305,6 @@ struct ControllerManager::Slot {
 };
 
 // ---------------------------------------------------------------------------
-// Rising-edge capture: returns true (and sets 'out') when any of the 16
-// mappable XInput buttons transitions from not-pressed to pressed.
-// Back paddles (L4/L5/R4/R5) are excluded — they are what we are remapping,
-// not valid capture targets.
-// ---------------------------------------------------------------------------
-
-static bool DetectCapture(const uint8_t* cur, const uint8_t* prev,
-                          BackButtonAction& out)
-{
-    // Controller input only ever yields a built-in action; the caller wraps the
-    // result. Keyboard and mouse capture arrive through the UI, not this loop.
-    using BA = BackButtonAction;
-
-    // Helper: rising edge on a single bit in a byte.
-    auto rose = [&](int byteIdx, uint8_t mask) -> bool {
-        return (cur[byteIdx] & mask) && !(prev[byteIdx] & mask);
-    };
-
-    // Triggers use 16-bit analog — fire on crossing 25% (0x2000).
-    auto trigRose = [&](int byteIdx) -> bool {
-        int16_t c, p;
-        memcpy(&c, cur  + byteIdx, 2);
-        memcpy(&p, prev + byteIdx, 2);
-        return c > 0x2000 && p <= 0x2000;
-    };
-
-    // Check each mappable button in priority order.
-    // Byte offsets match SteamController.h for the 0x45 report.
-    if (rose(2, SteamController::BTN_A))        { out = BA::A;         return true; }
-    if (rose(2, SteamController::BTN_B))        { out = BA::B;         return true; }
-    if (rose(2, SteamController::BTN_X))        { out = BA::X;         return true; }
-    if (rose(2, SteamController::BTN_Y))        { out = BA::Y;         return true; }
-    if (rose(4, SteamController::BTN_LB))       { out = BA::LB;        return true; }
-    if (rose(3, SteamController::BTN_RB))       { out = BA::RB;        return true; }
-    if (trigRose(6))                            { out = BA::LT;        return true; }
-    if (trigRose(8))                            { out = BA::RT;        return true; }
-    if (rose(3, SteamController::BTN_DPAD_UP))  { out = BA::DPadUp;    return true; }
-    if (rose(3, SteamController::BTN_DPAD_DN))  { out = BA::DPadDown;  return true; }
-    if (rose(3, SteamController::BTN_DPAD_LT))  { out = BA::DPadLeft;  return true; }
-    if (rose(3, SteamController::BTN_DPAD_RT))  { out = BA::DPadRight; return true; }
-    if (rose(2, SteamController::BTN_MENU))     { out = BA::Menu;      return true; }
-    if (rose(3, SteamController::BTN_VIEW))     { out = BA::View;      return true; }
-    if (rose(3, SteamController::BTN_LS))       { out = BA::L3;        return true; }
-    if (rose(2, SteamController::BTN_RS))       { out = BA::R3;        return true; }
-
-    return false;
-}
-
-// ---------------------------------------------------------------------------
 // Crash-path lizard restore
 //
 // If the process dies with the controller in game mode, the user is left
